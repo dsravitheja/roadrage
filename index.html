@@ -9,6 +9,10 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#08080c">
+<meta name="apple-mobile-web-app-title" content="Road Rage">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
 <style>
 html,body{margin:0;height:100%;background:#08080c;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
 canvas{display:block;position:fixed;left:0;top:0;background:#000;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none;outline:none}
@@ -26,12 +30,38 @@ canvas{display:block;position:fixed;left:0;top:0;background:#000;touch-action:no
 let W = 960, H = 600;
 let OX = 0, VX0 = 0, TB = 0, RB = 600, DK = 0, PY = 450, LO = 160, HI = 480, AH = 0, POR = false, MOY = 0; // layout (portrait/landscape)
 const cv = document.getElementById('c');
-const ctx = cv.getContext('2d');
+let ctx = cv.getContext('2d');
+const mainCtx = ctx;
+let baking = false; // true while pre-rendering scenery tiles
 const uiCv = document.getElementById('ui'), uc = uiCv.getContext('2d'), saEl = document.getElementById('sa');
 const mqCoarse = window.matchMedia ? matchMedia('(pointer: coarse)') : { matches: false };
 let touchOn = !!mqCoarse.matches;       // touch is the input: show touch controls
 let lastTouchT = -1e9;                  // ignore compat mouse events right after touch
-let dpr = 1, gsx = 1, gsy = 1, SA = { t: 0, r: 0, b: 0, l: 0 }, UI = null;
+let dprCap = 2, dpr = 1, gsx = 1, gsy = 1, SA = { t: 0, r: 0, b: 0, l: 0 }, UI = null;
+try { const sv = parseFloat(localStorage.getItem('rr_dprcap')); if (sv >= 1 && sv <= 2) dprCap = sv; } catch (e) { } // remembered from a previous slow session
+/* ---- PWA: service worker + install UX ---- */
+const isStandalone = () => { try { return matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } };
+let deferredInstall = null, installArm = false, iosDismissed = false;
+try { iosDismissed = localStorage.getItem('rr_ioshint') === '1'; } catch (e) { }
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const showInstall = () => !!deferredInstall && !isStandalone();
+const showIosHint = () => isIOS && !isStandalone() && !iosDismissed;
+addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); deferredInstall = ev; });
+addEventListener('appinstalled', () => { deferredInstall = null; });
+function doInstall() {
+  const d = deferredInstall; if (!d) return;
+  try { const r = d.prompt(); deferredInstall = null; const u = d.userChoice; if (u && u.catch) u.catch(() => { }); if (r && r.catch) r.catch(() => { }); } catch (e) { }
+}
+function dismissIosHint() { iosDismissed = true; try { localStorage.setItem('rr_ioshint', '1'); } catch (e) { } }
+addEventListener('load', () => {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    const h = location.hostname;
+    if (!(location.protocol === 'https:' || h === 'localhost' || h === '127.0.0.1')) return;
+    if (window.top !== window) return;
+    const r = navigator.serviceWorker.register('sw.js', { scope: './' }); if (r && r.catch) r.catch(() => { });
+  } catch (e) { }
+});
 function setLayout(por, h) {
   POR = por; W = por ? 600 : 960; H = por ? h : 600; OX = (W - 960) / 2; VX0 = -OX;
   if (por) { TB = 96; DK = Math.round(H * 0.24); RB = H - DK; PY = RB - 150; MOY = Math.round((H - 960) / 2); }
@@ -39,6 +69,7 @@ function setLayout(por, h) {
   LO = H - PY + 10; HI = PY + 30; AH = Math.max(0, PY - 450); // extra look-ahead => spawn further out (world sim unchanged)
 }
 function fit() {
+  uiSig = '';
   const cs = getComputedStyle(saEl), pf = v => parseFloat(v) || 0;
   SA = { t: pf(cs.paddingTop), r: pf(cs.paddingRight), b: pf(cs.paddingBottom), l: pf(cs.paddingLeft) };
   const aw = Math.max(1, innerWidth - SA.l - SA.r), ah = Math.max(1, innerHeight - SA.t - SA.b);
@@ -51,7 +82,7 @@ function fit() {
   const s = Math.min(aw / W, ah / H), cw = Math.floor(W * s), ch = Math.floor(H * s);
   cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
   cv.style.left = Math.round(SA.l + (aw - cw) / 2) + 'px'; cv.style.top = Math.round(SA.t + (ah - ch) / 2) + 'px';
-  dpr = Math.min(2, window.devicePixelRatio || 1);
+  dpr = Math.min(dprCap, window.devicePixelRatio || 1);
   const bw = Math.max(1, Math.round(cw * dpr)), bh = Math.max(1, Math.round(ch * dpr));
   if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
   gsx = cv.width / W; gsy = cv.height / H; sizeBtns();
@@ -82,7 +113,7 @@ function rr(x, y, w, h, r) {
   ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
   ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
 }
-const minFont = () => !touchOn ? 0 : (POR && mode !== 'title') ? 18 : 14; // portrait in-game text is scaled down more, so floor it higher
+const minFont = () => (!touchOn || baking) ? 0 : (POR && mode !== 'title') ? 18 : 14; // portrait in-game text is scaled down more, so floor it higher
 function T(s, x, y, size, col, al, wt, stroke) {
   const mf = minFont(); if (mf && size < mf) size = mf;
   ctx.font = (wt || 'bold') + ' ' + size + 'px "Trebuchet MS",Verdana,Arial,sans-serif';
@@ -812,7 +843,22 @@ function strip(c, s, y0) { // y0 = screen y of chunk top
     T('HITECH CITY', hx + 75, hy + 19, 17, '#ffd600', 'center'); T('Cyberabad welcomes you', hx + 75, hy + 40, 11, '#e8eaf6', 'center', 'normal');
   }
 }
+const cartSp = new Map(); let cartScale = 0;
 function drawCart(ct, sy) {
+  if (!baking) {
+    const gs = Math.max(gsx, gsy); if (gs !== cartScale) { cartScale = gs; cartSp.clear(); }
+    const key = ct.col + (ct.hit ? 'h' : ''); let c = cartSp.get(key);
+    if (!c) {
+      c = document.createElement('canvas'); c.width = c.height = Math.ceil(68 * gs);
+      const g = c.getContext('2d'), prev = ctx; ctx = g; baking = true;
+      try { g.setTransform(c.width / 68, 0, 0, c.height / 68, c.width / 2, c.height / 2); drawCartLive(ct, 0); } finally { ctx = prev; baking = false; }
+      cartSp.set(key, c);
+    }
+    ctx.drawImage(c, ct.x - 34, sy - 34, 68, 68); return;
+  }
+  drawCartLive(ct, sy);
+}
+function drawCartLive(ct, sy) {
   ctx.save(); ctx.translate(ct.x, sy);
   if (ct.hit) ctx.rotate(0.45);
   ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fillRect(-11, -19, 26, 42);
@@ -837,45 +883,61 @@ function lightHead(x, y, st) {
     if (on) { const g = ctx.createRadialGradient(x, yy, 2, x, yy, 22); g.addColorStop(0, c + 'aa'); g.addColorStop(1, c + '00'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, yy, 22, 0, 7); ctx.fill(); }
   }
 }
+/* Static road + scenery is pre-rendered per 320-unit chunk into offscreen tiles (one blit per chunk per frame
+   instead of ~8 full-screen fills). Dynamic parts (carts, ramps, speed breakers, junctions) are drawn live on top. */
+const tiles = new Map(); let tileScale = '';
+function bakeChunk(c) {
+  const tw = Math.max(1, Math.round(960 * gsx)), th = Math.max(1, Math.round(CHK * gsy));
+  const tc = document.createElement('canvas'); tc.width = tw; tc.height = th;
+  const g = tc.getContext('2d'), prev = ctx, pb = baking;
+  ctx = g; baking = true;
+  try {
+    g.setTransform(tw / 960, 0, 0, th / CHK, 0, 0);
+    const sy = w => (c + 1) * CHK - w, a = c * CHK - 40, b = (c + 1) * CHK + 40;
+    const each = (step, fn) => { for (let w = Math.floor(a / step) * step; w < b; w += step) fn(w, sy(w)); };
+    ctx.fillStyle = '#6e7463'; ctx.fillRect(0, 0, 960, CHK);
+    for (let s = 0; s < 2; s++) strip(c, s, 0);
+    for (const x of [240, 690]) {
+      ctx.fillStyle = '#a19f96'; ctx.fillRect(x, 0, 30, CHK);
+      ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1; ctx.beginPath();
+      each(36, (w, y) => { ctx.moveTo(x, y); ctx.lineTo(x + 30, y); });
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#3b3d42'; ctx.fillRect(RX, 0, RR - RX, CHK);
+    ctx.fillStyle = 'rgba(255,255,255,.025)';
+    each(90, (w, y) => ctx.fillRect(RX + ((w * 7) % 380), y, 24, 3));
+    ctx.fillStyle = '#e8e8e8'; ctx.fillRect(RX + 2, 0, 3, CHK); ctx.fillRect(RR - 5, 0, 3, CHK);
+    ctx.fillStyle = 'rgba(255,255,255,.8)';
+    each(64, (w, y) => { for (const i of [1, 2, 4, 5]) ctx.fillRect(RX + LW * i - 1.5, y - 30, 3, 30); });
+    ctx.fillStyle = '#b9b7ad'; ctx.fillRect(MID - 5, 0, 10, CHK);
+    ctx.fillStyle = '#f0c30f'; ctx.fillRect(MID - 7, 0, 2, CHK); ctx.fillRect(MID + 5, 0, 2, CHK);
+    each(90, (w, y) => { ctx.fillStyle = '#3a8f3a'; ctx.beginPath(); ctx.arc(MID, y - 20, 4, 0, 7); ctx.fill(); ctx.fillStyle = '#58b058'; ctx.beginPath(); ctx.arc(MID - 1, y - 21, 2, 0, 7); ctx.fill(); });
+    ctx.fillStyle = 'rgba(0,0,0,.10)'; ctx.fillRect(MID - 20, 0, 40, CHK);
+    each(240, (w, y) => {
+      ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(MID - 9 + 4, y - 11 + 4, 18, 22);
+      ctx.fillStyle = '#9e9e9e'; ctx.fillRect(MID - 9, y - 11, 18, 22); ctx.fillStyle = '#cfcfcf'; ctx.fillRect(MID - 9, y - 11, 18, 5);
+      ctx.fillStyle = '#ffd600'; ctx.fillRect(MID - 9, y + 3, 18, 3); ctx.fillStyle = '#212121'; ctx.fillRect(MID - 9, y + 6, 18, 2);
+    });
+  } finally { ctx = prev; baking = pb; }
+  return tc;
+}
+function getTile(c) { let t = tiles.get(c); if (!t) { t = bakeChunk(c); tiles.set(c, t); } return t; }
+function dropTiles() { tiles.clear(); }
 function drawRoad(cam, t) {
   const sy = w => PY - (w - cam);
-  ctx.fillStyle = '#6e7463'; ctx.fillRect(VX0, 0, W, H);
-  // scenery
+  const key = gsx + ',' + gsy; if (key !== tileScale) { tileScale = key; dropTiles(); }
   const c0 = Math.floor((cam - LO) / CHK), c1 = Math.floor((cam + HI) / CHK);
-  for (let c = c0; c <= c1; c++) for (let s = 0; s < 2; s++) strip(c, s, sy((c + 1) * CHK));
-  // sidewalks
-  for (const x of [240, 690]) {
-    ctx.fillStyle = '#a19f96'; ctx.fillRect(x, 0, 30, H);
-    ctx.strokeStyle = 'rgba(0,0,0,.12)'; ctx.lineWidth = 1; ctx.beginPath();
-    for (let w = Math.floor((cam - LO) / 36) * 36; w < cam + HI; w += 36) { const y = sy(w); ctx.moveTo(x, y); ctx.lineTo(x + 30, y); }
-    ctx.stroke();
+  // 1:1 device-pixel blits: tile pitch is an integer number of device pixels, so no scaling and no seams
+  const m = ctx.getTransform(), th = Math.max(1, Math.round(CHK * gsy)), kd = th / CHK, F = Math.round(m.f + (PY + cam) * kd);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (let c = c0; c <= c1; c++) {
+    const tl = getTile(c), sx = Math.round(VX0 * tl.width / 960), sw = Math.min(tl.width - sx, Math.round(W * tl.width / 960));
+    ctx.drawImage(tl, sx, 0, sw, tl.height, Math.round(m.e + VX0 * m.a), F - (c + 1) * th, sw, tl.height);
   }
-  // carts
+  ctx.restore();
+  if (tiles.size > 12) for (const k of tiles.keys()) if (k < c0 - 1 || k > c1 + 3) tiles.delete(k);
+  if (!tiles.has(c1 + 1)) getTile(c1 + 1); // pre-bake the next chunk before it scrolls into view
   for (let c = c0; c <= c1; c++) for (let s = 0; s < 2; s++) { const ct = cartAt(c, s); if (ct) drawCart(ct, sy(ct.wy)); }
-  // asphalt
-  ctx.fillStyle = '#3b3d42'; ctx.fillRect(RX, 0, RR - RX, H);
-  ctx.fillStyle = 'rgba(255,255,255,.025)';
-  for (let w = Math.floor((cam - LO) / 90) * 90; w < cam + HI; w += 90) ctx.fillRect(RX + ((w * 7) % 380), sy(w), 24, 3);
-  // edge lines
-  ctx.fillStyle = '#e8e8e8'; ctx.fillRect(RX + 2, 0, 3, H); ctx.fillRect(RR - 5, 0, 3, H);
-  // lane dashes
-  ctx.fillStyle = 'rgba(255,255,255,.8)';
-  for (let w = Math.floor((cam - LO) / 64) * 64; w < cam + HI; w += 64) {
-    const y = sy(w);
-    for (const i of [1, 2, 4, 5]) ctx.fillRect(RX + LW * i - 1.5, y - 30, 3, 30);
-  }
-  // median
-  ctx.fillStyle = '#b9b7ad'; ctx.fillRect(MID - 5, 0, 10, H);
-  ctx.fillStyle = '#f0c30f'; ctx.fillRect(MID - 7, 0, 2, H); ctx.fillRect(MID + 5, 0, 2, H);
-  for (let w = Math.floor((cam - LO) / 90) * 90; w < cam + HI; w += 90) { const y = sy(w); ctx.fillStyle = '#3a8f3a'; ctx.beginPath(); ctx.arc(MID, y - 20, 4, 0, 7); ctx.fill(); ctx.fillStyle = '#58b058'; ctx.beginPath(); ctx.arc(MID - 1, y - 21, 2, 0, 7); ctx.fill(); }
-  // metro pillars + viaduct shadow
-  ctx.fillStyle = 'rgba(0,0,0,.10)'; ctx.fillRect(MID - 20, 0, 40, H);
-  for (let w = Math.floor((cam - LO) / 240) * 240; w < cam + HI; w += 240) {
-    const y = sy(w);
-    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(MID - 9 + 4, y - 11 + 4, 18, 22);
-    ctx.fillStyle = '#9e9e9e'; ctx.fillRect(MID - 9, y - 11, 18, 22); ctx.fillStyle = '#cfcfcf'; ctx.fillRect(MID - 9, y - 11, 18, 5);
-    ctx.fillStyle = '#ffd600'; ctx.fillRect(MID - 9, y + 3, 18, 3); ctx.fillStyle = '#212121'; ctx.fillRect(MID - 9, y + 6, 18, 2);
-  }
   // features
   const k0 = Math.floor((cam - 600) / SEC), k1 = Math.floor((cam + 700) / SEC);
   for (let k = k0; k <= k1; k++) {
@@ -984,7 +1046,7 @@ function sBike(shirt, helm, pl) {
   if (pl) { ctx.fillStyle = '#ff6f00'; ctx.fillRect(-1.2, -8.6, 2.4, 9); }
   ctx.fillStyle = '#e53935'; ctx.fillRect(-2, 20, 4, 1.5);
 }
-function drawSprite(e) {
+function drawSpriteLive(e) {
   switch (e.type) {
     case 'car': sCar(e.w, e.h, e.color, false); break;
     case 'auto': sAuto(e.w, e.h); break;
@@ -994,17 +1056,46 @@ function drawSprite(e) {
     case 'pcar': sCar(e.w, e.h, '#1e88e5', true); break;
   }
 }
+// Vehicle sprites are pre-rendered once per (type, colour, size) into small bitmaps at the current render scale.
+const sprites = new Map(); let spriteScale = 0;
+function drawSprite(e, live) {
+  if (live || baking) return drawSpriteLive(e);
+  const gs = Math.max(gsx, gsy);
+  if (gs !== spriteScale) { spriteScale = gs; sprites.clear(); }
+  const key = e.type + '|' + e.w + '|' + e.h + '|' + (e.type === 'car' ? e.color : e.type === 'bike' ? e.shirt : '');
+  let sp = sprites.get(key);
+  if (!sp) {
+    const hw = Math.ceil(e.w / 2) + 8, hh = Math.ceil(e.h / 2) + 8;
+    const c = document.createElement('canvas'); c.width = Math.ceil(hw * 2 * gs); c.height = Math.ceil(hh * 2 * gs);
+    const g = c.getContext('2d'), prev = ctx, pb = baking;
+    ctx = g; baking = true;
+    try { g.setTransform(c.width / (hw * 2), 0, 0, c.height / (hh * 2), hw * c.width / (hw * 2), hh * c.height / (hh * 2)); drawSpriteLive(e); } finally { ctx = prev; baking = pb; }
+    sp = { c, hw, hh }; sprites.set(key, sp);
+  }
+  ctx.drawImage(sp.c, -sp.hw, -sp.hh, sp.hw * 2, sp.hh * 2);
+}
 
 /* ------------------------------------------------------------------ entity draw */
+let glowCv = null, glowScale = 0;
+function getGlow() {
+  const gs = Math.max(gsx, gsy);
+  if (!glowCv || glowScale !== gs) {
+    glowScale = gs; const n = 2 * Math.ceil(128 * Math.min(gs, 2) / 2) + 2; // unit circle R=128 css-ish
+    glowCv = document.createElement('canvas'); glowCv.width = glowCv.height = n;
+    const g = glowCv.getContext('2d'), h = n / 2, gr = g.createRadialGradient(h, h, 4 * h / 128, h, h, h);
+    gr.addColorStop(0, 'rgba(255,20,20,1)'); gr.addColorStop(0.6, 'rgba(255,30,30,0.6)'); gr.addColorStop(1, 'rgba(255,40,40,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(h, h, h, 0, 7); g.fill();
+  }
+  return glowCv;
+}
 function drawEnt(e, cam, t) {
   const y = PY - (e.wy - cam); if (y < -100 || y > H + 100) return;
   const act = active(e);
   if (act) {
     const R = Math.max(e.w, e.h) * 0.9 + 30, pulse = 0.75 + 0.25 * Math.sin(t * 9);
-    ctx.save(); ctx.translate(e.x, y); ctx.scale(1, Math.max(1, e.h / (e.w + 20)) * 0.95 + 0.05);
-    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, R);
-    g.addColorStop(0, 'rgba(255,20,20,' + pulse + ')'); g.addColorStop(0.6, 'rgba(255,30,30,' + (0.6 * pulse) + ')'); g.addColorStop(1, 'rgba(255,40,40,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill(); ctx.restore();
+    // cached unit glow bitmap; the pulse only changes globalAlpha (stop alphas scale linearly with it)
+    const gl = getGlow(), sc = Math.max(1, e.h / (e.w + 20)) * 0.95 + 0.05;
+    ctx.globalAlpha = pulse; ctx.drawImage(gl, e.x - R, y - R * sc, R * 2, R * 2 * sc); ctx.globalAlpha = 1;
   }
   ctx.save(); ctx.translate(e.x, y);
   const wob = e.wob > 0 ? Math.sin(e.st * 26) * 0.22 * Math.min(1, e.wob / 0.5) : 0;
@@ -1111,11 +1202,12 @@ function heart(x, y, s, col) {
   ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y + s * 0.5); ctx.bezierCurveTo(x - s * 1.2, y - s * 0.1, x - s * 0.6, y - s * 0.9, x, y - s * 0.3); ctx.bezierCurveTo(x + s * 0.6, y - s * 0.9, x + s * 1.2, y - s * 0.1, x, y + s * 0.5); ctx.fill();
   ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 1; ctx.stroke();
 }
+let deckImg = null;
+function getDeckImg() { if (!deckImg) { deckImg = document.createElement('canvas'); deckImg.width = 1; deckImg.height = 128; const g = deckImg.getContext('2d'), dg = g.createLinearGradient(0, 0, 0, 128); dg.addColorStop(0, '#1a2030'); dg.addColorStop(1, '#0c0f16'); g.fillStyle = dg; g.fillRect(0, 0, 1, 128); } return deckImg; }
 function drawHUDP(t) {
   const sp = S.spec, m = mult();
   // control deck (dark, below the road so thumbs never cover traffic)
-  const dg = ctx.createLinearGradient(0, RB, 0, H); dg.addColorStop(0, '#1a2030'); dg.addColorStop(1, '#0c0f16');
-  ctx.fillStyle = dg; ctx.fillRect(0, RB, W, H - RB); ctx.fillStyle = '#3a4560'; ctx.fillRect(0, RB, W, 3);
+  ctx.drawImage(getDeckImg(), 0, RB, W, H - RB); ctx.fillStyle = '#3a4560'; ctx.fillRect(0, RB, W, 3);
   // top bar
   ctx.fillStyle = 'rgba(8,10,18,.9)'; ctx.fillRect(0, 0, W, TB); ctx.fillStyle = 'rgba(255,255,255,.16)'; ctx.fillRect(0, TB - 1, W, 1);
   T('SCORE', 14, 17, 15, '#90a4ae', 'left', 'bold'); T(String(Math.floor(S.score)), 14, 48, 34, '#fff', 'left', 'bold');
@@ -1206,13 +1298,16 @@ const BTN0 = {
   card0: { x: 140, y: 196, w: 320, h: 190 }, card1: { x: 500, y: 196, w: 320, h: 190 }, start: { x: 360, y: 398, w: 240, h: 44 },
   again: { x: 290, y: 486, w: 190, h: 46 }, change: { x: 490, y: 486, w: 190, h: 46 }
 };
+BTN0.install = { x: 756, y: 14, w: 190, h: 48 }; BTN0.ihx = { x: 632, y: 4, w: 40, h: 32 };
 const BTN = JSON.parse(JSON.stringify(BTN0));
 function sizeBtns() {
   if (POR) {
     Object.assign(BTN.card0, { x: 30, y: 254, w: 540, h: 190 }); Object.assign(BTN.card1, { x: 30, y: 462, w: 540, h: 190 });
     Object.assign(BTN.start, { x: 120, y: 678, w: 360, h: 84 }); Object.assign(BTN.again, { x: 40, y: 676, w: 250, h: 84 }); Object.assign(BTN.change, { x: 310, y: 676, w: 250, h: 84 });
+    Object.assign(BTN.install, { x: 200, y: 8, w: 200, h: 46 }); Object.assign(BTN.ihx, { x: 452, y: 4, w: 40, h: 32 });
     return;
   }
+  Object.assign(BTN.install, BTN0.install); Object.assign(BTN.ihx, BTN0.ihx);
   Object.assign(BTN.card0, BTN0.card0); Object.assign(BTN.card1, BTN0.card1);
   Object.assign(BTN.start, touchOn ? { x: 330, y: 396, w: 300, h: 62 } : BTN0.start);
   Object.assign(BTN.again, touchOn ? { x: 270, y: 486, w: 200, h: 62 } : BTN0.again);
@@ -1227,10 +1322,19 @@ function drawCards(t) {
     ctx.fillStyle = on ? 'rgba(25,118,210,.35)' : 'rgba(255,255,255,.07)'; rr(b.x, b.y, b.w, b.h, 12); ctx.fill();
     ctx.strokeStyle = on ? '#ffeb3b' : 'rgba(255,255,255,.25)'; ctx.lineWidth = on ? 4 : 2; ctx.stroke();
     T(sp.name, bx + 22, b.y + 28, 26, on ? '#ffeb3b' : '#fff', 'left', 'bold');
-    ctx.save(); ctx.translate(bx + 70, b.y + 125); ctx.scale(2.0, 2.0); ctx.rotate(Math.sin(t * 1.5) * 0.06); drawSprite({ type: v === 'bike' ? 'pbike' : 'pcar', w: sp.w, h: sp.h }); ctx.restore();
+    ctx.save(); ctx.translate(bx + 70, b.y + 125); ctx.scale(2.0, 2.0); ctx.rotate(Math.sin(t * 1.5) * 0.06); drawSprite({ type: v === 'bike' ? 'pbike' : 'pcar', w: sp.w, h: sp.h }, true); ctx.restore();
     const x = bx + 108;
     if (v === 'bike') { statBar(x, b.y + 70, 'TOP SPEED', 0.95, '#69f0ae'); statBar(x, b.y + 95, 'STEERING', 0.95, '#69f0ae'); statBar(x, b.y + 120, 'DENTS', 0.3, '#ff8a80'); T('3 hits • squeezes between lanes', x, b.y + 148, 12, '#cfd8dc', 'left', 'normal'); T('Best at: SLAPPING', x, b.y + 170, 14, '#ffd54f', 'left', 'bold'); }
     else { statBar(x, b.y + 70, 'TOP SPEED', 0.65, '#ffd740'); statBar(x, b.y + 95, 'STEERING', 0.45, '#ffd740'); statBar(x, b.y + 120, 'DENTS', 0.7, '#69f0ae'); T('6 hits • needs a full lane', x, b.y + 148, 12, '#cfd8dc', 'left', 'normal'); T('Best at: RAMMING', x, b.y + 170, 14, '#ffd54f', 'left', 'bold'); }
+  }
+}
+function drawInstallUI() {
+  if (showInstall()) { btn(BTN.install, 'INSTALL APP', '#1565c0', 20); }
+  else if (showIosHint()) {
+    const cx = W / 2 - 190;
+    ctx.fillStyle = 'rgba(8,10,18,.8)'; rr(cx, 6, 380, 30, 9); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1; ctx.stroke();
+    T('Install: Share \u2192 Add to Home Screen', cx + 170, 21, 15, '#ffd54f', 'center', 'bold');
+    T('\u2715', cx + 362, 21, 16, '#cfd8dc', 'center', 'bold');
   }
 }
 function drawTitle(t) {
@@ -1244,6 +1348,7 @@ function drawTitle(t) {
   ctx.restore();
   ctx.fillStyle = 'rgba(6,8,16,.72)'; ctx.fillRect(0, 0, W, H);
   if (POR) { drawTitleP(t); return; }
+  drawInstallUI();
   // logo
   ctx.save(); ctx.translate(W / 2, 72); ctx.rotate(-0.025);
   T('ROAD RAGE', 0, 0, 74, '#ffeb3b', 'center', 'bold', '#b71c1c');
@@ -1267,6 +1372,7 @@ function drawTitle(t) {
 }
 function drawTitleP(t) {
   ctx.save(); ctx.translate(0, MOY);
+  drawInstallUI();
   ctx.save(); ctx.translate(W / 2, 100); ctx.rotate(-0.025);
   T('ROAD RAGE', 0, 0, 74, '#ffeb3b', 'center', 'bold', '#b71c1c');
   T('H Y D E R A B A D', 0, 52, 26, '#ffffff', 'center', 'bold', '#0d47a1'); ctx.restore();
@@ -1307,6 +1413,16 @@ function drawOver() {
   T(vs, W / 2, 459, fitSize(vs, 22, 470), '#ffd54f', 'center', 'bold');
   btn(BTN.again, touchOn ? 'RIDE AGAIN' : 'RIDE AGAIN  (ENTER)', '#2e7d32', 17); btn(BTN.change, touchOn ? 'CHANGE RIDE' : 'CHANGE RIDE  (C)', '#1565c0', 17);
 }
+let vigCv = null, vigKey = '';
+function getVig() { // cached dusk vignette (a full-screen radial gradient is expensive to fill every frame)
+  const k = cv.width + 'x' + cv.height + ',' + W + 'x' + H;
+  if (k !== vigKey || !vigCv) {
+    vigKey = k; vigCv = document.createElement('canvas'); vigCv.width = cv.width; vigCv.height = cv.height;
+    const g = vigCv.getContext('2d'); g.setTransform(gsx, 0, 0, gsy, 0, 0);
+    const vg = g.createRadialGradient(W / 2, H / 2, 300, W / 2, H / 2, 620); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.35)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  }
+  return vigCv;
+}
 function render(t) {
   ctx.setTransform(gsx, 0, 0, gsy, 0, 0); // logical 960x600 coords on a dpr-scaled backing store
   ctx.clearRect(0, 0, W, H);
@@ -1322,7 +1438,7 @@ function render(t) {
   drawFx(cam);
   ctx.restore();
   // dusk vignette
-  const vg = ctx.createRadialGradient(W / 2, H / 2, 300, W / 2, H / 2, 620); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.35)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(getVig(), 0, 0, W, H);
   if (S.flash > 0) { ctx.fillStyle = 'rgba(255,255,255,' + clamp(S.flash / 0.35, 0, 1) * 0.85 + ')'; ctx.fillRect(0, 0, W, H); }
   ctx.save(); ctx.translate(OX, 0); drawArrows(cam, S.t); ctx.restore();
   drawHUD(S.t);
@@ -1368,10 +1484,12 @@ cv.addEventListener('mousedown', ev => {
   const r = cv.getBoundingClientRect();
   menuClick((ev.clientX - r.left) * W / r.width, (ev.clientY - r.top) * H / r.height);
 });
-function menuClick(x, y) {
+function menuClick(x, y, fromTouch) {
   y -= MOY;
   if (mode === 'title') {
-    if (hit(BTN.card0, x, y)) sel = 'bike'; else if (hit(BTN.card1, x, y)) sel = 'car'; else if (hit(BTN.start, x, y)) newGame(sel);
+    if (showInstall() && hit(BTN.install, x, y)) { if (fromTouch) installArm = true; else doInstall(); }
+    else if (showIosHint() && hit(BTN.ihx, x, y)) dismissIosHint();
+    else if (hit(BTN.card0, x, y)) sel = 'bike'; else if (hit(BTN.card1, x, y)) sel = 'car'; else if (hit(BTN.start, x, y)) newGame(sel);
   } else if (mode === 'over') {
     if (hit(BTN.again, x, y)) newGame(S.veh); else if (hit(BTN.change, x, y)) { mode = 'title'; sel = S.veh; }
   } else if (mode === 'paused') mode = 'play';
@@ -1412,7 +1530,7 @@ function inRect(b, x, y, pad) { return x >= b.x - pad && x <= b.x + b.w + pad &&
 function tryFullscreen() {
   try {
     const el = document.documentElement;
-    if (document.fullscreenElement || !el.requestFullscreen || TS.fs >= 3) return; // iPhone Safari: no element fullscreen, silently skipped
+    if (isStandalone() || document.fullscreenElement || !el.requestFullscreen || TS.fs >= 3) return; // iPhone Safari: no element fullscreen, silently skipped
     TS.fs++;
     const lock = () => { try { const o = screen.orientation; if (o && o.lock) { const q = o.lock('landscape'); if (q && q.catch) q.catch(() => { }); } } catch (e) { } };
     const p = el.requestFullscreen({ navigationUI: 'hide' });
@@ -1446,7 +1564,7 @@ addEventListener('pointerdown', ev => {
     else if (inRect(UI.brake, x, y, 6)) { TS.bid = ev.pointerId; TS.brake = true; }
     else if (TS.sid == null && (UI.pad ? inRect(UI.pad, x, y, 0) : x < SA.l + (innerWidth - SA.l - SA.r) / 2)) { TS.sid = ev.pointerId; TS.sx0 = TS.sx = x; TS.sy0 = TS.sy = y; TS.steer = 0; }
   } else if (mode === 'paused') mode = 'play';
-  else { const r = cv.getBoundingClientRect(); menuClick((x - r.left) * W / r.width, (y - r.top) * H / r.height); }
+  else { const r = cv.getBoundingClientRect(); menuClick((x - r.left) * W / r.width, (y - r.top) * H / r.height, true); }
 }, { passive: false });
 addEventListener('pointermove', ev => {
   if (ev.pointerType === 'mouse' || ev.pointerId !== TS.sid) return;
@@ -1460,6 +1578,7 @@ function ptrUp(ev) {
   if (id === TS.aid) TS.aid = null;
   if (id === TS.hid) TS.hid = null;
   unlockAudio();
+  if (installArm) { installArm = false; doInstall(); } // prompt() needs the pointerup activation
 }
 addEventListener('pointerup', ptrUp); addEventListener('pointercancel', ptrUp);
 document.addEventListener('touchstart', () => { lastTouchT = performance.now(); if (!touchOn) { touchOn = true; fit(); } }, { passive: true });
@@ -1493,13 +1612,19 @@ function ubutton(c, fill, label, size, on, alpha) {
   uc.lineWidth = 3; uc.strokeStyle = 'rgba(255,255,255,.85)'; uc.stroke(); uc.globalAlpha = Math.min(1, alpha + 0.35);
   if (label) utext(label, c.x, c.y + 1, size, '#fff'); uc.globalAlpha = 1;
 }
+let uiSig = '';
 function drawUI(t) {
   if (!touchOn) return;
+  const play = mode === 'play' && UI && !portrait();
+  let tg = null, ph = null;
+  if (play) { tg = slapTarget(); ph = tg ? null : photoTarget(); TS.act = tg ? 'slap' : ph ? 'photo' : null; }
+  // only repaint the overlay when something visible changed (it is a full-window canvas)
+  const sig = [portrait() ? Math.floor(t * 30) : 0, play ? 1 : 0, TS.act, TS.sid != null ? (TS.sx | 0) + ',' + (TS.sy | 0) + ',' + (TS.sx0 | 0) : '-', TS.brake ? 1 : 0, TS.aid != null ? 1 : 0, TS.hid != null ? 1 : 0, play && S.t < 10 ? Math.floor(S.t * 5) : -1, uiCv.width, uiCv.height, UI ? UI.act.x | 0 : 0].join('|');
+  if (sig === uiSig) return; uiSig = sig;
   uc.setTransform(dpr, 0, 0, dpr, 0, 0); uc.clearRect(0, 0, innerWidth, innerHeight);
   if (portrait()) { drawRotate(t); return; }
-  if (mode !== 'play' || !UI) return;
-  const g = UI, tg = slapTarget(), ph = tg ? null : photoTarget();
-  TS.act = tg ? 'slap' : ph ? 'photo' : null; TS.pressA = Math.max(0, TS.pressA - 0.016);
+  if (!play) return;
+  const g = UI;
   if (g.pad) { const q = g.pad; uc.globalAlpha = 0.14; uc.fillStyle = '#fff'; urr(q.x, q.y, q.w, q.h, 18); uc.fill(); uc.globalAlpha = 0.45; uc.strokeStyle = '#fff'; uc.lineWidth = 2; uc.stroke(); uc.globalAlpha = 0.8; utext('\u25C0  STEER  \u25B6', q.x + q.w / 2, q.y + q.h - 16, 16, '#fff'); uc.globalAlpha = 1; }
   // steer zone feedback
   if (TS.sid != null) {
@@ -1528,7 +1653,21 @@ function drawUI(t) {
 
 /* ------------------------------------------------------------------ loop */
 let last = 0;
+let perfT0 = 0, perfN = 0, perfMute = 0;
+let adaptOff = false;
+function adaptRes(ts, raw) {
+  if (adaptOff) return; // if fps stays low for ~3 s, step the render resolution down (2 -> 1.5 -> 1)
+  if (raw > 250 || document.hidden) { perfT0 = 0; return; }
+  if (!perfT0 || ts < perfMute) { perfT0 = ts; perfN = 0; return; }
+  perfN++;
+  if (ts - perfT0 >= 3000) {
+    const fps = perfN * 1000 / (ts - perfT0);
+    if (fps < 48 && dprCap > 1 && Math.min(dprCap, window.devicePixelRatio || 1) > 1) { dprCap = Math.max(1, dprCap - 0.5); try { localStorage.setItem('rr_dprcap', String(dprCap)); } catch (e) { } fit(); perfMute = ts + 800; }
+    perfT0 = 0;
+  }
+}
 function frame(ts) {
+  adaptRes(ts, last ? ts - last : 0);
   const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016); last = ts;
   if (portrait() && mode === 'play') { mode = 'paused'; clearTouch(); } // rotate prompt pauses the game
   if (mode !== 'play' && (TS.sid != null || TS.bid != null || TS.aid != null || TS.hid != null)) clearTouch();
@@ -1545,7 +1684,7 @@ requestAnimationFrame(frame);
 window.__game = {
   get mode() { return mode; }, get S() { return S; }, get P() { return P; },
   start(v) { newGame(v || sel); }, setTime(s) { if (S) S.time = s; }, end(r) { endGame(r || 'time'); },
-  get touch() { return touchOn; }, get layout() { return { W, H, POR, TB, RB, PY, AH, OX }; }, get ui() { return UI; }, get ts() { return TS; }, get dpr() { return dpr; }, get ctxScale() { return [gsx, gsy]; }, get action() { return TS.act; },
+  get touch() { return touchOn; }, get dprCap() { return dprCap; }, set dprCap(v) { adaptOff = true; dprCap = v; fit(); }, get layout() { return { W, H, POR, TB, RB, PY, AH, OX }; }, get ui() { return UI; }, get ts() { return TS; }, get dpr() { return dpr; }, get ctxScale() { return [gsx, gsy]; }, get action() { return TS.act; },
   spawn(kind, dy) { return spawnOffender(kind, dy); }, keys, jmap: () => jmap, step(dt) { if (mode === 'play') update(dt); }
 };
 })();

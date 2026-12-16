@@ -7,19 +7,31 @@ slap, ram or challan photo. No gore, only gussa.
 **Play:** https://dsravitheja.github.io/roadrage/
 
 ## Controls
-| Key | Action |
-|---|---|
-| Arrows / WASD | Drive |
-| Space | Slap (alongside an offender) |
-| E | Challan photo (offender ahead) |
-| H | Horn |
-| P | Pause |
-| M | Mute |
+| Keyboard | Touch | Action |
+|---|---|---|
+| Arrows / WASD | Drag the left side / steer pad | Drive (touch auto-cruises and follows traffic) |
+| ↓ / S | BRAKE button | Brake |
+| Space | SLAP button (lights up when an offender is alongside) | Slap |
+| E | PHOTO button (lights up when one is ahead) | Challan photo |
+| H | HORN button | Horn |
+| P | PAUSE button | Pause |
+| M | | Mute |
 
 Avoid innocents, don't jump reds, keep left, and keep your BP down.
 
+## Play on your phone / install
+The game works in landscape and portrait on phones and can be installed as an app (fullscreen, works offline after the first load).
+
+**Android (Chrome):** open the link above, tap **Install app** on the title screen (or Chrome menu → *Install app* / *Add to Home screen*). Launch it from the home screen.
+
+**iPhone / iPad (Safari):** open the link above, tap the **Share** button, then **Add to Home Screen**. Launch it from the home screen icon.
+
+Tips: turn the phone sideways or hold it upright, both layouts are supported. Drag on the left to steer, tap SLAP / PHOTO on the right.
+If you push an update, players get it the next time they open the app while online (the page is fetched network-first). Bump `VERSION` in `sw.js` when you change the icons or manifest.
+
 ## Run locally
-It is a single self-contained `index.html` with no dependencies. Open it in any desktop browser.
+The game is a single self-contained `index.html` with no dependencies; open it in any desktop browser (works from `file://`).
+The install and offline features (`manifest.webmanifest`, `sw.js`, `icons/`) need https or `http://localhost`, e.g. `npx http-server .` or `python3 -m http.server`.
 
 ## Design
 See [docs-spec.md](docs-spec.md) for the prototype spec.
