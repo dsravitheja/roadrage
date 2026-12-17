@@ -146,7 +146,8 @@ const SPEC = {
   bike: { name: 'BIKE', w: 16, h: 40, maxV: 440, acc: 260, brake: 580, drag: 70, steer: 340, agil: 12, hp: 3, ramPow: 0.8 },
   car: { name: 'CAR', w: 34, h: 62, maxV: 360, acc: 200, brake: 520, drag: 60, steer: 205, agil: 5, hp: 6, ramPow: 1.5 }
 };
-const CAR_COLS = ['#c0392b', '#2e86c1', '#27ae60', '#ecf0f1', '#7f8c8d', '#e67e22', '#8e44ad', '#16a085', '#34495e', '#d4ac0d'];
+const CAR_COLS = ['#c0392b', '#6d4c41', '#27ae60', '#ecf0f1', '#7f8c8d', '#e67e22', '#8e44ad', '#16a085', '#34495e', '#d4ac0d'];
+const PCOL = '#ff2e93'; // player colour: absent from traffic palettes
 const SHIRTS = ['#e74c3c', '#f1c40f', '#2ecc71', '#9b59b6', '#ecf0f1', '#e67e22', '#1abc9c'];
 const NAMES = ['CYBER TOWERS', 'KNOWLEDGE CITY', 'HITECH PLAZA', 'GACHIBOWLI SQ', 'IT PARK', 'MADHAPUR HUB', 'INFO CITY'];
 
@@ -221,7 +222,7 @@ function newGame(veh) {
     st: { offenders: 0, slap: 0, ram: 0, photo: 0, escaped: 0, hits: 0, bestCombo: 0, bonus: 0, hitBy: 0 },
     ents: [], parts: [], pops: [], toasts: [], stamps: [], banner: null,
     trT: 0, offT: 1.6, slapT: 0, photoT: 0, hornT: 0, slapAnim: null, vf: 0, flash: 0, shake: 0, inv: 0,
-    wrongT: 0, wrongWarned: false, pf: sp.h / 2, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
+    ping: 1.5, youT: 0, wrongT: 0, wrongWarned: false, pf: sp.h / 2, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
   };
   updJunctions(0);
   for (let i = 0; i < 120; i++) { // initial population
@@ -282,7 +283,7 @@ function spawnOffender(kind, dy) {
     const wy = P.wy - 175;
     const ls = [0, 1, 2].filter(l => Math.abs(laneX(l) - P.x) > 50 && laneFree(l, wy, 110)).sort(() => Math.random() - 0.5);
     if (!ls.length) return null;
-    e = mkVeh('car', laneX(ls[0]), wy, 1); e.color = pick(['#9bff3d', '#ff2bd6', '#ff7a00']);
+    e = mkVeh('car', laneX(ls[0]), wy, 1); e.color = pick(['#9bff3d', '#ffea00', '#ff7a00']);
     e.v = e.cruise = Math.max(P.v + 130, 330); e.kind = 'speeder'; e.base = e.x; e.ph = rnd(0, 6); e.clipCD = 0; e.clipped = new Set();
     becomeOffender(e, 'SPEEDING');
   }
@@ -531,7 +532,7 @@ function toast(text, col) { S.toasts.push({ t: 2.4, text, col: col || '#fff' });
 function banner(text, col) { S.banner = { text, col: col || '#d32f2f', t: 2.4 }; }
 function hurt() { // player damage
   if (S.inv > 0) return;
-  S.hp--; S.inv = 0.9; S.shake = Math.max(S.shake, 0.5);
+  S.hp--; S.inv = 0.9; S.youT = 1.6; S.shake = Math.max(S.shake, 0.5);
   if (S.hp <= 0) endGame('wreck');
 }
 
@@ -630,7 +631,7 @@ function collide(e, dx, dy, ox, oy) {
 /* ------------------------------------------------------------------ main update */
 function update(dt) {
   const sp = S.spec;
-  S.t += dt; S.time -= dt;
+  S.t += dt; S.time -= dt; S.ping -= dt; S.youT -= dt;
   if (S.time <= 0) { S.time = 0; endGame('time'); return; }
   S.slapT -= dt; S.photoT -= dt; S.inv -= dt; S.hornT -= dt; S.vf -= dt; S.flash -= dt; S.shake = Math.max(0, S.shake - dt * 2.2);
   if (S.comboT > 0) { S.comboT -= dt; if (S.comboT <= 0) S.comboN = 0; }
@@ -659,12 +660,14 @@ function update(dt) {
     const tg = slapTarget();
     if (tg) { const dx = tg.x - P.x, sg = Math.sign(dx), gap = Math.abs(dx) - (tg.w + sp.w) / 2; if (steer * sg > 0.1 && gap > 4) pull = sg * sp.steer * 0.22 * Math.min(1, Math.abs(steer) * 1.5) * ss; }
   }
-  P.vx += (steer * sp.steer * ss + pull - P.vx) * Math.min(1, dt * agil);
-  P.x += P.vx * dt;
+  { // exact exponential approach to the target lateral speed (and its exact integral), so lateral travel does not depend on frame rate
+    const tgt = steer * sp.steer * ss + pull, v0 = P.vx, a = 1 - Math.exp(-dt * agil);
+    P.vx = v0 + (tgt - v0) * a; P.x += tgt * dt + (v0 - tgt) * a / agil;
+  }
   const mn = RX + sp.w / 2 + 2, mxx = RR - sp.w / 2 - 2;
   if (P.x < mn) { P.x = mn; P.vx = 0; } if (P.x > mxx) { P.x = mxx; P.vx = 0; }
   P.wy += P.v * dt;
-  P.ang = lerp(P.ang, clamp(P.vx * 0.0011, -0.3, 0.3), Math.min(1, dt * 8));
+  P.ang = lerp(P.ang, clamp(P.vx * 0.0011, -0.3, 0.3), 1 - Math.exp(-dt * 8));
 
   // wrong side
   if (P.x > MID) {
@@ -1012,7 +1015,10 @@ function sCar(w, h, col, pl) {
   ctx.fillStyle = '#1b2631'; rr(-w / 2 + 5, h / 2 - 17, w - 10, 8, 3); ctx.fill();
   ctx.fillStyle = '#ffeaa0'; ctx.fillRect(-w / 2 + 2, -h / 2, 7, 3); ctx.fillRect(w / 2 - 9, -h / 2, 7, 3);
   ctx.fillStyle = '#e53935'; ctx.fillRect(-w / 2 + 2, h / 2 - 3, 7, 3); ctx.fillRect(w / 2 - 9, h / 2 - 3, 7, 3);
-  if (pl) { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(-2.5, -h / 2 + 3, 5, 13); ctx.fillRect(-2.5, -h / 2 + 44, 5, h - 50); }
+  if (pl) { // player livery: hot pink body, bold white racing stripe, cyan outline (no traffic uses pink or cyan)
+    ctx.fillStyle = '#fff'; ctx.fillRect(-4, -h / 2 + 3, 8, h - 6); ctx.fillStyle = '#00e5ff'; ctx.fillRect(-1, -h / 2 + 3, 2, h - 6);
+    ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2.5; rr(-w / 2, -h / 2, w, h, 9); ctx.stroke();
+  }
 }
 function sAuto(w, h) {
   ctx.fillStyle = 'rgba(0,0,0,.3)'; rr(-w / 2 + 3, -h / 2 + 3, w, h, 8); ctx.fill();
@@ -1043,7 +1049,7 @@ function sBike(shirt, helm, pl) {
   ctx.fillStyle = shirt; ctx.beginPath(); ctx.ellipse(0, -3, 7.5, 6, 0, 0, 7); ctx.fill();
   ctx.strokeStyle = shirt; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(-5.5, -4); ctx.lineTo(-8.5, -10); ctx.moveTo(5.5, -4); ctx.lineTo(8.5, -10); ctx.stroke();
   ctx.fillStyle = helm; ctx.beginPath(); ctx.arc(0, -4, 4.6, 0, 7); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1; ctx.stroke();
-  if (pl) { ctx.fillStyle = '#ff6f00'; ctx.fillRect(-1.2, -8.6, 2.4, 9); }
+  if (pl) { ctx.fillStyle = '#00e5ff'; ctx.fillRect(-1.3, -9.2, 2.6, 10); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(0, -3, 8.6, 7, 0, 0, 7); ctx.stroke(); }
   ctx.fillStyle = '#e53935'; ctx.fillRect(-2, 20, 4, 1.5);
 }
 function drawSpriteLive(e) {
@@ -1052,8 +1058,8 @@ function drawSpriteLive(e) {
     case 'auto': sAuto(e.w, e.h); break;
     case 'bus': sBus(e.w, e.h); break;
     case 'bike': sBike(e.shirt, '#eceff1', false); break;
-    case 'pbike': sBike('#1976d2', '#ffffff', true); break;
-    case 'pcar': sCar(e.w, e.h, '#1e88e5', true); break;
+    case 'pbike': sBike(PCOL, '#ffffff', true); break;
+    case 'pcar': sCar(e.w, e.h, PCOL, true); break;
   }
 }
 // Vehicle sprites are pre-rendered once per (type, colour, size) into small bitmaps at the current render scale.
@@ -1127,15 +1133,51 @@ function drawEntOverlay(e, cam, t) {
     ctx.globalAlpha = Math.min(1, e.tagT); T(e.tag, e.x, y - e.h / 2 - 16, 13, '#b9f6ca', 'center', 'bold', 'rgba(0,0,0,.7)'); ctx.globalAlpha = 1;
   }
 }
+/* ---- player visibility: cached ground ring + headlight beam (bitmaps rebuilt only when the render scale changes) ---- */
+const pfx = new Map(); let pfxScale = 0;
+function pfxBmp(key, hw, hh, fn) { // bitmap covering [-hw,hw]x[-hh,hh] logical units around the origin
+  const gs = Math.max(gsx, gsy);
+  if (gs !== pfxScale) { pfxScale = gs; pfx.clear(); }
+  let b = pfx.get(key);
+  if (!b) {
+    const c = document.createElement('canvas'); c.width = Math.ceil(hw * 2 * gs); c.height = Math.ceil(hh * 2 * gs);
+    const g = c.getContext('2d'); g.setTransform(c.width / (hw * 2), 0, 0, c.height / (hh * 2), c.width / 2, c.height / 2); fn(g);
+    b = { c, hw, hh }; pfx.set(key, b);
+  }
+  return b;
+}
+function drawPlayerGround(cam, t) { // under all traffic: headlight cone + pulsing cyan ground ring
+  const sp = S.spec, y = PY, w = sp.w, h = sp.h;
+  const bm = pfxBmp('beam' + S.veh, w / 2 + 52, 100, g => {
+    const gr = g.createLinearGradient(0, 100, 0, -100); gr.addColorStop(0, 'rgba(255,248,205,.34)'); gr.addColorStop(0.55, 'rgba(255,248,205,.14)'); gr.addColorStop(1, 'rgba(255,248,205,0)');
+    g.fillStyle = gr; g.beginPath(); g.moveTo(-w / 2 + 2, 100); g.lineTo(w / 2 - 2, 100); g.lineTo(w / 2 + 46, -100); g.lineTo(-w / 2 - 46, -100); g.closePath(); g.fill();
+  });
+  ctx.save(); ctx.translate(P.x, y); ctx.rotate(P.ang);
+  ctx.drawImage(bm.c, -bm.hw, -h / 2 - 200, bm.hw * 2, 200); // beam: bottom edge sits at the vehicle nose
+  ctx.restore();
+  const rx = w / 2 + 20, ry = h / 2 + 16, pu = Math.sin(t * 4);
+  const rb = pfxBmp('ring' + S.veh, rx + 14, ry + 14, g => {
+    const gr = g.createRadialGradient(0, 0, ry * 0.3, 0, 0, ry + 12); gr.addColorStop(0, 'rgba(0,229,255,.05)'); gr.addColorStop(0.7, 'rgba(0,229,255,.28)'); gr.addColorStop(1, 'rgba(0,229,255,0)');
+    g.save(); g.scale((rx + 12) / (ry + 12), 1); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, ry + 12, 0, 7); g.fill(); g.restore();
+    g.strokeStyle = 'rgba(0,229,255,.95)'; g.lineWidth = 3.5; g.shadowColor = '#00e5ff'; g.shadowBlur = 8; g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, 7); g.stroke();
+    g.shadowBlur = 0; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.2; g.beginPath(); g.ellipse(0, 0, rx, ry, 0, 0, 7); g.stroke();
+  });
+  const k = 1 + 0.04 * pu; ctx.globalAlpha = 0.8 + 0.2 * pu;
+  ctx.drawImage(rb.c, P.x - rb.hw * k, y - rb.hh * k, rb.hw * 2 * k, rb.hh * 2 * k); ctx.globalAlpha = 1;
+}
 function drawPlayer(cam, t) {
   const sp = S.spec, y = PY;
-  // halo
-  const g = ctx.createRadialGradient(P.x, y, 4, P.x, y, 50); g.addColorStop(0, 'rgba(120,230,255,.35)'); g.addColorStop(1, 'rgba(120,230,255,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(P.x, y, 50, 0, 7); ctx.fill();
-  if (S.inv > 0 && Math.floor(S.inv * 14) % 2) ctx.globalAlpha = 0.45;
+  if (S.ping > 0) { // 1.5 s spawn / resume ping: two expanding rings
+    const k = 1 - S.ping / 1.5;
+    for (let i = 0; i < 2; i++) { const kk = k - i * 0.22; if (kk <= 0 || kk >= 1) continue; const r = 24 + kk * 120; ctx.globalAlpha = (1 - kk) * 0.95; ctx.strokeStyle = '#000'; ctx.lineWidth = 8; ctx.beginPath(); ctx.arc(P.x, y, r, 0, 7); ctx.stroke(); ctx.strokeStyle = i ? '#fff' : '#00e5ff'; ctx.lineWidth = 5; ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  if (S.inv > 0) { // invulnerable: never vanishes; pulsing white shield ring instead of a blink
+    ctx.globalAlpha = 0.5 + 0.4 * Math.abs(Math.sin(S.inv * 14)); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.ellipse(P.x, y, sp.w / 2 + 12, sp.h / 2 + 10, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
+  }
   ctx.save(); ctx.translate(P.x, y); ctx.rotate(P.ang);
   drawSprite({ type: S.veh === 'bike' ? 'pbike' : 'pcar', w: sp.w, h: sp.h });
-  ctx.restore(); ctx.globalAlpha = 1;
+  ctx.restore();
   // slap hand
   if (S.slapAnim) {
     const a = S.slapAnim, k = a.t / 0.28, ext = Math.sin(Math.min(1, k) * Math.PI) * 38 + 8;
@@ -1152,7 +1194,14 @@ function drawPlayer(cam, t) {
     ctx.moveTo(x0, y0 + c); ctx.lineTo(x0, y0); ctx.lineTo(x0 + c, y0); ctx.moveTo(x1 - c, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + c);
     ctx.moveTo(x0, y1 - c); ctx.lineTo(x0, y1); ctx.lineTo(x0 + c, y1); ctx.moveTo(x1 - c, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - c); ctx.stroke(); ctx.globalAlpha = 1;
   }
-  if (S.t < 5) { ctx.globalAlpha = Math.min(1, 5 - S.t); ctx.fillStyle = '#80d8ff'; ctx.beginPath(); ctx.moveTo(P.x, y + sp.h / 2 + 8); ctx.lineTo(P.x - 8, y + sp.h / 2 + 22); ctx.lineTo(P.x + 8, y + sp.h / 2 + 22); ctx.fill(); T('YOU', P.x, y + sp.h / 2 + 33, 12, '#80d8ff', 'center', 'bold', 'rgba(0,0,0,.7)'); ctx.globalAlpha = 1; }
+  { // "YOU" pin behind the vehicle (clear road, never on the sprite): big label while fresh, compact arrow afterwards
+    const big = Math.max(S.t < 7 ? Math.min(1, 7 - S.t) : 0, S.youT > 0 ? Math.min(1, S.youT * 2) : 0), ty = y + sp.h / 2 + 12 + 3 * Math.sin(t * 6);
+    const sc = 1 + 0.5 * big; ctx.save(); ctx.translate(P.x, ty); ctx.scale(sc, sc);
+    ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = '#000'; ctx.fillStyle = '#00e5ff';
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(13, 18); ctx.lineTo(5, 18); ctx.lineTo(5, 28); ctx.lineTo(-5, 28); ctx.lineTo(-5, 18); ctx.lineTo(-13, 18); ctx.closePath(); ctx.stroke(); ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.restore();
+    if (big > 0) { ctx.globalAlpha = big; T('YOU', P.x, ty + 28 * sc + 14, 22, '#00e5ff', 'center', 'bold', '#000'); ctx.globalAlpha = 1; }
+  }
 }
 function drawFx(cam) {
   const sy = w => PY - (w - cam);
@@ -1431,6 +1480,7 @@ function render(t) {
   ctx.save(); ctx.translate(OX, 0); // world x is fixed (road 270..690); portrait just crops the sides
   if (S.shake > 0) ctx.translate(rnd(-1, 1) * S.shake * 7, rnd(-1, 1) * S.shake * 7);
   drawRoad(cam, t);
+  drawPlayerGround(cam, S.t);
   for (const e of S.ents) drawEnt(e, cam, S.t);
   drawDeck(cam);
   drawPlayer(cam, t);
@@ -1473,7 +1523,7 @@ addEventListener('keydown', ev => {
   unlockAudio(); if (!mqCoarse.matches && touchOn && ev.isTrusted) { touchOn = false; fit(); }
   const rep = ev.repeat; keys[c] = true; if (!rep) onKey(c);
 });
-addEventListener('keyup', ev => { keys[ev.code] = false; });
+addEventListener('keyup', ev => { keys[ev.code] = false; if (ev.code === 'MetaLeft' || ev.code === 'MetaRight') for (const k in keys) keys[k] = false; }); // macOS swallows other keyups while Cmd is down: never leave a steer key stuck
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; clearTouch(); if (mode === 'play') mode = 'paused'; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { for (const k in keys) keys[k] = false; clearTouch(); if (mode === 'play') mode = 'paused'; engineTick(false, 0); } });
 addEventListener('pagehide', () => { clearTouch(); if (mode === 'play') mode = 'paused'; });
@@ -1652,7 +1702,7 @@ function drawUI(t) {
 }
 
 /* ------------------------------------------------------------------ loop */
-let last = 0;
+let last = 0, prevMode = 'title';
 let perfT0 = 0, perfN = 0, perfMute = 0;
 let adaptOff = false;
 function adaptRes(ts, raw) {
@@ -1671,6 +1721,7 @@ function frame(ts) {
   const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016); last = ts;
   if (portrait() && mode === 'play') { mode = 'paused'; clearTouch(); } // rotate prompt pauses the game
   if (mode !== 'play' && (TS.sid != null || TS.bid != null || TS.aid != null || TS.hid != null)) clearTouch();
+  if (prevMode === 'paused' && mode === 'play' && S) { S.ping = 1.5; S.youT = 2; } prevMode = mode; // resume => re-highlight the player
   if (mode === 'title') titleT += dt;
   else if (mode === 'play') update(dt);
   if (mode !== 'play') engineTick(false, 0);
