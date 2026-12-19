@@ -14,7 +14,7 @@ There is no gore and nobody dies: offenders get slapped, bumped into slapstick m
 | Bike + car | Auto, scooter, unlockables |
 | 4 violator types | More violator types |
 | 3 punishments: slap, ram, challan photo | Honk-shame |
-| Score, BP meter, 3-minute run | Progression, leaderboard, saves |
+| Score, BP meter, 3½-minute run | Progression, leaderboard, saves |
 | Keyboard controls, desktop browser | Touch/mobile controls |
 | Simple shapes + a few drawn sprites, synth sounds | Art pass, voice acting, music |
 
@@ -27,8 +27,10 @@ There is no gore and nobody dies: offenders get slapped, bumped into slapstick m
 - Top-down view. The road scrolls vertically and the player drives "up" the screen.
 - **Road:** 6 lanes, 3 in each direction with a central divider. The player's side is the right half
   (traffic in India drives on the left, so oncoming traffic runs down the left half).
-- **Scenery strips on both sides:** glass IT office blocks, a metro pillar line, a Biryani shop,
-  a chai stall, and fruit carts. Fruit carts are the comedic obstacles for ram punishments.
+- **Camera:** zoomed in on the road (1.65× in landscape, so the road fills ~72% of the width; 1.35× in portrait, ~94%).
+  The player sits low on screen with the road ahead visible above.
+- **Scenery strips on both sides:** kept deliberately calm and dim: plain office blocks, trees, and the odd
+  "HITECH CITY" / biryani sign, plus fruit carts. Fruit carts are the comedic obstacles for ram punishments.
 - **Periodic features:** a signal junction with traffic lights (red/green cycle), a flyover-ramp
   section, and a speed breaker.
 
@@ -46,13 +48,13 @@ photo. **H** = horn (just for fun). **P** = pause. Ramming happens by driving in
 ## 6. Traffic AI
 - **Law-abiding traffic:** cars, autos, RTC buses and bikes that keep to their lanes, stop at red,
   and drive at steady speeds.
-- **Violators (spawned at intervals and getting more frequent over time):**
+- **Violators (spawned every ~8 s at the start of a run, easing to every ~5 s by the end; at most 2 active at once):**
   1. **Wrong-side rider:** a bike coming toward you in your lanes.
   2. **Lane cutter:** swerves across lanes without indicating, sometimes cutting right in front of you.
   3. **Signal jumper:** speeds through a red light at the junction.
   4. **Rash speeder:** weaves at high speed and sometimes clips another vehicle.
 - A vehicle becomes an **offender** at the moment of violation. It **glows red** and gets a countdown
-  ring (8 seconds) during which it can be punished. An arrow at the screen edge points to off-screen offenders.
+  ring (10 seconds) during which it can be punished. An arrow at the screen edge points to off-screen offenders.
 
 ## 7. Punishments
 | Action | How | Points | Effect on offender |
@@ -66,14 +68,15 @@ photo. **H** = horn (just for fun). **P** = pause. Ramming happens by driving in
 - **Ramming costs you one point of health.** Slaps and photos are free but riskier to set up.
 
 ## 8. Penalties (so the player doesn't become the rash driver)
-- Hitting an **innocent** vehicle: −100 points, −1 health, and BP goes up.
+- Hitting an **innocent** vehicle: −200 points, −1 health, and BP goes up. Driving into oncoming traffic is a real
+  head-on crash (BAM, screen shake): oncoming drivers honk and ease off but never swerve out of your way.
 - Jumping a red light yourself: −150, with "CHALLAN" issued to *you*.
 - Driving on the wrong side for more than 2 s: −50 per second.
 - Slapping or ramming a non-offender: −200, and the victim's "Arre!" pops up.
 
 ## 9. BP meter and run structure
-- A run lasts **3 minutes**. You start with full health.
-- The **BP meter** rises when offenders escape unpunished and when you take hits. Successful
+- A run lasts **3½ minutes** (3:30). You start with full health.
+- The **BP meter** rises when offenders escape unpunished (+8) and when you take hits, and drains slowly (0.3/s). Successful
   punishments lower it.
 - **The run ends** when time runs out, when health reaches 0, or when BP maxes out ("You need chai.").
 - End screen: score, offenders punished vs escaped, best combo, and a Hyderabadi verdict line
@@ -101,5 +104,5 @@ After 3–4 runs, ask yourself:
 ## 13. Open decisions (defaults chosen, change if you like)
 - Desktop keyboard only for now; touch controls come later.
 - Language of pop-ups: a mix of Hinglish and Dakhni (Hyderabadi slang).
-- Run length 3 minutes, with violators getting more frequent over time.
+- Run length 3½ minutes, with violators getting more frequent over time (gently).
 - Endless scrolling road (not a fixed A→B route) for the prototype.
