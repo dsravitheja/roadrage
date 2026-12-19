@@ -585,7 +585,13 @@ function doSlap() {
     const sc = Math.abs(e.x - P.x) + Math.abs(e.wy - P.wy) + (active(e) ? 0 : 400);
     if (sc < bs) { bs = sc; best = e; }
   }
-  const side = best ? Math.sign(best.x - P.x || 1) : 1;
+  let side;
+  if (best) side = Math.sign(best.x - P.x || 1);
+  else { // miss: swing at the nearest vehicle beside us, else the steering direction, else alternate
+    let near = null, nd = 1e9;
+    for (const e of S.ents) { const d = Math.abs(e.wy - P.wy); if (d < 70 && Math.abs(e.x - P.x) < 160 && d < nd) { nd = d; near = e; } }
+    side = near ? Math.sign(near.x - P.x || 1) : Math.abs(P.vx) > 5 ? Math.sign(P.vx) : (S.slapSide = -(S.slapSide || -1));
+  }
   S.slapAnim = { t: 0, side, hit: !!best };
   if (!best) { noise(0.08, 0.2, 'highpass', 2500); return; }
   const mx = (best.x + P.x) / 2, mw = (best.wy + P.wy) / 2;
