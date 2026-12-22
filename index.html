@@ -40,7 +40,9 @@ const mqCoarse = window.matchMedia ? matchMedia('(pointer: coarse)') : { matches
 let touchOn = !!mqCoarse.matches;       // touch is the input: show touch controls
 let lastTouchT = -1e9;                  // ignore compat mouse events right after touch
 let dprCap = 2, dpr = 1, gsx = 1, gsy = 1, SA = { t: 0, r: 0, b: 0, l: 0 }, UI = null;
-try { const sv = parseFloat(localStorage.getItem('rr_dprcap')); if (sv >= 1 && sv <= 2) dprCap = sv; } catch (e) { } // remembered from a previous slow session
+try { localStorage.removeItem('rr_dprcap'); } catch (e) { } // legacy key: a lowered resolution used to be remembered for ever. Every page load now starts at the full cap.
+const mqRM = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+const RM = () => !!mqRM.matches; // reduced motion: no shake, no hit-stop, fewer particles
 /* ---- PWA: service worker + install UX ---- */
 const isStandalone = () => { try { return matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } };
 let deferredInstall = null, installArm = false, iosDismissed = false;
@@ -114,6 +116,11 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.floor(Math.random() * a.length)];
+/* Cosmetic random numbers come from their own generator, so effects never consume Math.random and the gameplay stream is identical with or without them. */
+let fxs = 0x2f6e2b1;
+function fxr() { fxs = (fxs + 0x6D2B79F5) | 0; let t = Math.imul(fxs ^ (fxs >>> 15), 1 | fxs); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const frnd = (a, b) => a + fxr() * (b - a);
+const fpick = a => a[Math.floor(fxr() * a.length)];
 function h1(a, b) {
   let x = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0;
   x = Math.imul(x ^ (x >>> 13), 1274126177); x ^= x >>> 16;
@@ -223,19 +230,20 @@ function engineTick(on, v) {
 
 /* ------------------------------------------------------------------ state */
 let mode = 'title'; // title | play | paused | over
+let hsT = 0, hsCool = 0; // hit-stop (real-time seconds, consumed by the frame loop, never by update()) and its cooldown
 let sel = 'bike';
 let S = null, P = null, jmap = new Map();
 let titleT = 0;
 const keys = {};
 
 function newGame(veh) {
-  const sp = SPEC[veh];
+  const sp = SPEC[veh]; fxs = 0x2f6e2b1; hsT = 0; hsCool = 0;
   jmap = new Map();
   P = { x: laneX(1), wy: 0, v: 75, vx: 0, si: 0, ang: 0 };
   S = {
     veh, spec: sp, time: RUN, t: 0, score: 0, hp: sp.hp, bp: 0, comboN: 0, comboT: 0,
     st: { offenders: 0, slap: 0, ram: 0, photo: 0, escaped: 0, hits: 0, bestCombo: 0, bonus: 0, hitBy: 0 },
-    ents: [], parts: [], pops: [], toasts: [], stamps: [], banner: null,
+    ents: [], parts: [], pops: [], toasts: [], stamps: [], banner: null, skids: [], bursts: [], slideT: 0,
     trT: 0, offT: 3, slapT: 0, photoT: 0, hornT: 0, slapAnim: null, vf: 0, flash: 0, shake: 0, inv: 0,
     ping: 1.5, youT: 0, wrongT: 0, wrongWarned: false, pf: sp.h / 2, honkT: 0, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
   };
@@ -253,7 +261,7 @@ function mkVeh(type, x, wy, dir) {
   const e = {
     id: S ? S.nextId++ : 0, type, w: d.w, h: d.h, x, wy, dir, v: rnd(d.cr[0], d.cr[1]), cruise: 0, acc: d.acc,
     targetX: x, lat: 85, state: 'normal', st: 0, ang: 0, lean: 0, spin: 0, wob: 0, sx: 0, hitT: 0,
-    off: null, kind: null, age: 0, color: pick(CAR_COLS), shirt: pick(SHIRTS), pullX: 0, tagT: 0, tag: '', cutT: 1
+    off: null, kind: null, age: 0, color: pick(CAR_COLS), shirt: pick(SHIRTS), pullX: 0, tagT: 0, tag: '', cutT: 1, dv: Math.floor(fxr() * 3), nocap: false, rx: null
   };
   e.cruise = e.v;
   return e;
@@ -531,11 +539,55 @@ function pop(x, wy, text, o) {
   S.pops.push({ x, wy, text, col: o.col || '#fff', size: o.size || 22, life: o.life || 1.3, t: 0, rot: o.rot != null ? o.rot : rnd(-0.12, 0.12), vy: o.vy || 38 });
 }
 function sparks(x, wy, n, col) {
-  for (let i = 0; i < n; i++) S.parts.push({ type: 'spark', x, wy, vx: rnd(-170, 170), vy: rnd(-170, 170), life: rnd(0.3, 0.7), t: 0, col, r: rnd(1.5, 3) });
+  for (let i = 0; i < n; i++) addPart({ type: 'spark', x, wy, vx: rnd(-170, 170), vy: rnd(-170, 170), life: rnd(0.3, 0.7), t: 0, col, r: rnd(1.5, 3) });
 }
 function fruitBurst(x, wy, n) {
   const cols = ['#e53935', '#fdd835', '#fb8c00', '#43a047', '#c62828', '#ffee58'];
-  for (let i = 0; i < n; i++) S.parts.push({ type: 'fruit', x, wy, vx: rnd(-150, 150), vy: rnd(-150, 150), z: rnd(2, 12), vz: rnd(120, 320), life: rnd(1.4, 2.4), t: 0, col: pick(cols), r: rnd(3, 5.5) });
+  for (let i = 0; i < n; i++) addPart({ type: 'fruit', x, wy, vx: rnd(-150, 150), vy: rnd(-150, 150), z: rnd(2, 12), vz: rnd(120, 320), life: rnd(1.4, 2.4), t: 0, col: pick(cols), r: rnd(3, 5.5) });
+}
+/* ------------------------------------------------------------------ effects logic (cosmetic only: uses fxr, never Math.random, never touches gameplay state) */
+let fxc = 0;
+const partCap = () => Math.round((dprCap <= 1 ? 50 : dprCap < 2 ? 80 : 120) * (RM() ? 0.6 : 1)); // fewer particles when the resolution has been stepped down
+function addPart(p, vip) {
+  if (RM() && !vip && (fxc++ % 5) >= 2) return; // reduced motion: keep 2 in 5
+  if (S.parts.length < partCap() + (vip ? 25 : 0)) S.parts.push(p);
+}
+function hitStop(d) { if (!RM() && hsT <= 0 && hsCool <= 0) hsT = d; } // requested from update(), consumed by frame()
+function react(e, k, dur, side) { e.rx = { k, t: 0, dur, side: side || 1 }; }
+function puff(x, wy, r) { addPart({ type: 'puff', x, wy, vx: frnd(-16, 16), vy: frnd(-8, 22), life: frnd(0.4, 0.75), t: 0, r: r || frnd(3, 5.5) }); }
+function crashPuffs(x, wy) { for (let i = 0; i < (dprCap <= 1 ? 3 : 5); i++) puff(x + frnd(-9, 9), wy + frnd(-9, 9), frnd(4, 7)); }
+function burst(x, wy, sz, c1, c2) { if (S.bursts.length > 3) S.bursts.shift(); S.bursts.push({ x, wy, sz, c1, c2, t: 0, rot: frnd(-0.18, 0.18) }); }
+function drvWorld(e) { const a = drvA(e), r = (e.dir < 0 ? Math.PI : 0) + e.ang, c = Math.cos(r), s = Math.sin(r); return { x: e.x + a.x * c - a.y * s, wy: e.wy - (a.x * s + a.y * c) }; }
+function capPop(e, side) { // helmet / cap flies off and spins away
+  const col = capOf(e); if (!col) return; e.nocap = true; const p = drvWorld(e);
+  addPart({ type: 'cap', x: p.x, wy: p.wy, vx: side * frnd(55, 95), vy: frnd(-25, 70), z: 8, vz: frnd(240, 310), vr: fpick([-1, 1]) * frnd(14, 22), rot: 0, life: 2.4, t: 0, col, bike: isBike(e) }, true);
+}
+function hubPop(e, dx) { // a hubcap (or a slipper off a rider) bounces away from a crash
+  const bike = isBike(e);
+  addPart({ type: 'hub', sub: bike ? 'slip' : 'hub', x: e.x, wy: e.wy, vx: dx * frnd(70, 140), vy: frnd(-70, 110), z: 5, vz: frnd(200, 300), vr: fpick([-1, 1]) * frnd(10, 18), rot: 0, life: 2.6, t: 0, col: bike ? fpick(['#1e88e5', '#ef6c00', '#43a047']) : '#cfd8dc' }, true);
+}
+function slipOut(e, px) { // challan slip prints out of the offender, then flutters away
+  const sd = e.x < px ? -1 : 1;
+  addPart({ type: 'slip', e, sd, x: e.x, wy: e.wy, vx: 0, vy: 0, life: 2.3, t: 0, ph: frnd(0, 6), r0: frnd(-0.3, 0.3), go: 0 }, true);
+}
+function skidSeg(x1, w1, x2, w2) { if (S.skids.length >= (dprCap <= 1 ? 24 : 50)) S.skids.splice(0, 6); S.skids.push([x1, w1, x2, w2, S.t]); }
+function trail(o, x, wy, w, bike) { // lays tyre marks from o's previous mark to (x, wy); returns true when it did
+  if (o.skx === undefined) { o.skx = x; o.sky = wy; return false; }
+  if (Math.hypot(x - o.skx, wy - o.sky) < 7) return false;
+  if (bike) skidSeg(o.skx, o.sky, x, wy); else { const q = w * 0.3; skidSeg(o.skx - q, o.sky, x - q, wy); skidSeg(o.skx + q, o.sky, x + q, wy); }
+  o.skx = x; o.sky = wy; return true;
+}
+function updFx(dt, br) {
+  S.slideT -= dt;
+  for (const e of S.ents) {
+    const R = e.rx; if (R) { R.t += dt; if (R.t > R.dur) e.rx = null; }
+    if (e.state === 'skid' && e.v > 20) { if (trail(e, e.x, e.wy - e.dir * e.h * 0.1, e.w, e.type === 'bike') && fxr() < 0.35) puff(e.x + frnd(-5, 5), e.wy); } else e.skx = undefined;
+  }
+  const sp = S.spec;
+  if ((br && P.v > 70) || S.slideT > 0) { if (trail(P, P.x, P.wy - sp.h * 0.3, sp.w, S.veh === 'bike') && fxr() < 0.5) puff(P.x + frnd(-4, 4), P.wy - sp.h * 0.35, frnd(2.5, 4)); } else P.skx = undefined;
+  for (const b of S.bursts) b.t += dt;
+  while (S.bursts.length && S.bursts[0].t > 0.6) S.bursts.shift();
+  while (S.skids.length && S.t - S.skids[0][4] > 9) S.skids.shift();
 }
 function addBP(d) { S.bp = clamp(S.bp + d, 0, 100); if (S.bp >= 100 && mode === 'play') endGame('chai'); }
 function mult() { return S.comboT > 0 && S.comboN > 0 ? Math.min(4, 1 + 0.5 * (S.comboN - 1)) : 1; }
@@ -543,7 +595,7 @@ function addScore(d) { S.score = Math.max(0, S.score + d); }
 function punishScore(base, e) {
   S.comboN = S.comboT > 0 ? S.comboN + 1 : 1; S.comboT = 10; S.st.bestCombo = Math.max(S.st.bestCombo, S.comboN);
   const m = mult(), pts = Math.round(base * m); addScore(pts);
-  pop(e.x, e.wy + 40, '+' + pts + (m > 1 ? '  x' + m.toFixed(1) : ''), { col: '#ffee58', size: 26, life: 1.6, vy: 50 });
+  pop(e.x, e.wy + 86, '+' + pts + (m > 1 ? '  x' + m.toFixed(1) : ''), { col: '#ffee58', size: 26, life: 1.6, vy: 50 });
   sfx.ding();
 }
 function addBonus(base, e, label) {
@@ -595,18 +647,20 @@ function doSlap() {
   S.slapAnim = { t: 0, side, hit: !!best };
   if (!best) { noise(0.08, 0.2, 'highpass', 2500); return; }
   const mx = (best.x + P.x) / 2, mw = (best.wy + P.wy) / 2;
-  S.shake = Math.max(S.shake, 0.3); sfx.thwack();
+  S.shake = Math.max(S.shake, 0.3); sfx.thwack(); hitStop(0.06);
   if (active(best)) {
     best.off.punished = true; best.off.how = 'slap'; S.st.slap++;
     best.state = 'pull'; best.st = 0; best.wob = 1.4; best.pullX = best.x < MID ? RX + best.w / 2 + 3 : RR - best.w / 2 - 3; best.tag = 'SLAPPED'; best.tagT = 2.6;
-    pop(mx, mw + 10, 'THWACK!', { col: '#ffeb3b', size: 44, life: 1.2, rot: -0.15 });
-    pop(best.x, best.wy + 50, pick(['Kya re!', 'Dimaag kharab hai kya?', 'Nakko bhai!', 'Hau, sorry anna']), { col: '#fff', size: 21, life: 1.6 });
+    pop(mx, mw + 54, 'THWACK!', { col: '#ffeb3b', size: 44, life: 1.2, rot: -0.15 });
+    pop(best.x, best.wy + 112, pick(['Kya re!', 'Dimaag kharab hai kya?', 'Nakko bhai!', 'Hau, sorry anna']), { col: '#fff', size: 21, life: 1.6 });
     punishScore(150, best); addBP(-14); sparks(mx, mw, 10, '#fff59d');
+    react(best, 'slap', 1.5, side); capPop(best, side); burst(mx, mw + 50, 54, '#ffe14a', '#ff6d00');
   } else {
     addScore(-200); addBP(6); S.comboT = 0; S.comboN = 0; best.wob = 1; best.st = 0;
-    pop(mx, mw + 10, 'THWACK!', { col: '#bdbdbd', size: 30, life: 1 });
-    pop(best.x, best.wy + 45, 'Arre! -200', { col: '#ff5252', size: 26, life: 1.5 });
+    pop(mx, mw + 54, 'THWACK!', { col: '#bdbdbd', size: 30, life: 1 });
+    pop(best.x, best.wy + 90, 'Arre! -200', { col: '#ff5252', size: 26, life: 1.5 });
     toast('Slapped an innocent! -200', '#ff8a80'); sfx.buzz();
+    react(best, 'protest', 2, side); burst(mx, mw + 50, 40, '#e3eaee', '#78909c');
   }
 }
 function doPhoto() {
@@ -616,8 +670,8 @@ function doPhoto() {
   for (const e of S.ents) { if (!active(e) || !photoOK(e)) continue; const d = e.wy - P.wy; if (d < bd) { bd = d; best = e; } }
   if (!best) { pop(P.x, P.wy + 120, 'No violation in frame', { col: '#b0bec5', size: 15, life: 1 }); return; }
   best.off.punished = true; best.off.how = 'photo'; S.st.photo++; best.tag = 'CHALLANED'; best.tagT = 2.6; best.wob = 0.5;
-  S.stamps.push({ e: best, t: 1.8 });
-  pop(best.x, best.wy + 55, pick(['Hau, sorry anna', 'Arre yaar...', 'Kya re!']), { col: '#fff', size: 20, life: 1.5 });
+  S.stamps.push({ e: best, t: 1.8 }); react(best, 'sheep', 2.2, 1); slipOut(best, P.x);
+  pop(best.x, best.wy + 90, pick(['Hau, sorry anna', 'Arre yaar...', 'Kya re!']), { col: '#fff', size: 20, life: 1.5 });
   punishScore(75, best); addBP(-9);
 }
 function playerCaused(e, dx, dy, vertical) {
@@ -633,30 +687,35 @@ function collide(e, dx, dy, ox, oy) {
   e.hitT = 0.7;
   const mx = (e.x + P.x) / 2, mw = (e.wy + P.wy) / 2;
   P.v *= 0.42; S.shake = Math.max(S.shake, 0.55); sfx.crash(); sparks(mx, mw, 14, '#ffcc80');
+  S.slideT = 0.4; crashPuffs(mx, mw); const ds = Math.sign(e.x - P.x) || 1; // ds: cosmetic push direction
   if (active(e) && !mine) {
     e.off.punished = true; e.off.how = 'crash'; S.st.hitBy++; e.state = 'skid'; e.st = 0; e.ramBy = false; e.bonus = true;
     e.sx = (Math.sign(e.x - P.x) || pick([-1, 1])) * rnd(120, 170); e.spin = pick([-1, 1]) * rnd(6, 9); e.v *= 0.5; e.tag = 'BUSTED'; e.tagT = 2.2;
-    pop(e.x, e.wy + 55, 'Saala, mere pe hi?!', { col: '#fff', size: 21, life: 1.6 });
-    pop(mx, mw + 15, 'BAM!', { col: '#bdbdbd', size: 34, life: 1, rot: 0.1 });
+    pop(e.x, e.wy + 112, 'Saala, mere pe hi?!', { col: '#fff', size: 21, life: 1.6 });
+    pop(mx, mw + 56, 'BAM!', { col: '#bdbdbd', size: 34, life: 1, rot: 0.1 });
     addBP(6); toast('They hit YOU! -1 dent', '#ffab91'); hurt();
+    react(e, 'angry', 2.4, ds); hubPop(e, ds); burst(mx, mw + 52, 56, '#ffab40', '#d84315'); hitStop(0.09);
   } else if (active(e)) {
     e.off.punished = true; e.off.how = 'ram'; S.st.ram++; e.state = 'skid'; e.st = 0; e.ramBy = true; e.bonus = false;
     const side = Math.sign(e.x - P.x) || pick([-1, 1]);
     e.sx = side * rnd(200, 250) * sp.ramPow; e.spin = pick([-1, 1]) * rnd(8, 11); e.v *= 0.55; e.tag = 'RAMMED'; e.tagT = 2.6;
-    pop(mx, mw + 15, 'BAM!', { col: '#ff7043', size: 44, life: 1.2, rot: 0.12 });
-    pop(e.x, e.wy + 55, pick(['Aiyyo!', 'Hau, sorry anna', 'Nakko bhai!']), { col: '#fff', size: 21, life: 1.5 });
+    pop(mx, mw + 56, 'BAM!', { col: '#ff7043', size: 44, life: 1.2, rot: 0.12 });
+    pop(e.x, e.wy + 112, pick(['Aiyyo!', 'Hau, sorry anna', 'Nakko bhai!']), { col: '#fff', size: 21, life: 1.5 });
     punishScore(100, e); addBP(-8); S.hornPop = 0;
+    react(e, 'angry', 2.4, ds); hubPop(e, ds); burst(mx, mw + 52, 56, '#ffab40', '#d84315'); hitStop(0.09);
     if (S.inv <= 0) toast('Rammed! -1 dent', '#ffab91');
     hurt();
   } else {
     addScore(-200); addBP(11); S.st.hits++; S.comboT = 0; S.comboN = 0; e.wob = 1.1; e.st = 0;
-    pop(e.x, e.wy + 50, pick(['Arre!', 'Dimaag kharab hai kya?', 'Kya re!']), { col: '#ff5252', size: 24, life: 1.5 });
+    pop(e.x, e.wy + 100, pick(['Arre!', 'Dimaag kharab hai kya?', 'Kya re!']), { col: '#ff5252', size: 24, life: 1.5 });
     pop(mx, mw, '-200', { col: '#ff1744', size: 30, life: 1.3 });
     if (e.dir < 0) { // head-on: a real crash. The oncoming vehicle is smashed aside (so you are not wedged against it) and you take the full hit.
       e.state = 'skid'; e.st = 0; e.ramBy = false; e.bonus = true; e.sx = (Math.sign(e.x - P.x) || pick([-1, 1])) * rnd(190, 260); e.spin = pick([-1, 1]) * rnd(5, 8); e.v *= 0.4;
-      S.shake = Math.max(S.shake, 0.9); P.v *= 0.8; pop(mx, mw + 15, 'BAM!', { col: '#ff7043', size: 44, life: 1.2, rot: -0.1 }); sparks(mx, mw, 14, '#ffcc80');
+      S.shake = Math.max(S.shake, 0.9); P.v *= 0.8; pop(mx, mw + 56, 'BAM!', { col: '#ff7043', size: 44, life: 1.2, rot: -0.1 }); sparks(mx, mw, 14, '#ffcc80');
+      hubPop(e, ds); burst(mx, mw + 52, 56, '#ffab40', '#d84315'); hitStop(0.09);
     }
     toast('Hit an innocent! -200', '#ff8a80'); hurt();
+    react(e, 'protest', 2, ds);
   }
 }
 
@@ -780,6 +839,9 @@ function update(dt) {
     p.t += dt; p.x += p.vx * dt; p.wy += p.vy * dt; p.vx *= 1 - 1.5 * dt; p.vy *= 1 - 1.5 * dt;
     if (p.type === 'fruit') { p.z += p.vz * dt; p.vz -= 650 * dt; if (p.z < 0) { p.z = 0; p.vz = 0; p.vx *= 0.5; p.vy *= 0.5; } }
     if (p.type === 'smoke') { p.r += dt * 8; }
+    else if (p.type === 'puff') { p.r += dt * 7; }
+    else if (p.type === 'hub' || p.type === 'cap') { p.z += p.vz * dt; p.vz -= 650 * dt; p.rot += p.vr * dt * (p.z > 0 ? 1 : 0.25); if (p.z < 0) { p.z = 0; p.vz = p.vz < -70 ? -p.vz * 0.45 : 0; p.vx *= 0.55; p.vy *= 0.55; } }
+    else if (p.type === 'slip') { if (p.t < 0.35) { p.x = p.e.x + p.sd * (p.e.w * 0.3 + p.t * 34); p.wy = p.e.wy - p.e.h * 0.2; } else if (!p.go) { p.go = 1; p.e = null; p.vx = p.sd * 38; p.vy = -26; } }
   }
   S.parts = S.parts.filter(p => p.t < p.life);
   for (const p of S.pops) { p.t += dt; p.wy += p.vy * dt * 0.7; }
@@ -789,7 +851,8 @@ function update(dt) {
   if (S.banner) { S.banner.t -= dt; if (S.banner.t <= 0) S.banner = null; }
   if (S.slapAnim) { S.slapAnim.t += dt; if (S.slapAnim.t > 0.28) S.slapAnim = null; }
   // damaged smoke
-  if (S.hp <= Math.ceil(S.spec.hp / 3) && Math.random() < dt * 14) S.parts.push({ type: 'smoke', x: P.x + rnd(-4, 4), wy: P.wy + 8, vx: rnd(-10, 10), vy: -30 - P.v * 0.3, life: 0.8, t: 0, r: 4, col: '#555' });
+  if (S.hp <= Math.ceil(S.spec.hp / 3) && Math.random() < dt * 14) addPart({ type: 'smoke', x: P.x + rnd(-4, 4), wy: P.wy + 8, vx: rnd(-10, 10), vy: -30 - P.v * 0.3, life: 0.8, t: 0, r: 4, col: '#555' });
+  updFx(dt, br);
   engineTick(true, P.v);
 }
 
@@ -1041,7 +1104,7 @@ function sBus(w, h, col) {
   ctx.fillStyle = '#ffeaa0'; ctx.fillRect(-w / 2 + 2, -h / 2, 7, 3); ctx.fillRect(w / 2 - 9, -h / 2, 7, 3);
   ctx.fillStyle = '#e53935'; ctx.fillRect(-w / 2 + 3, h / 2 - 3, 7, 3); ctx.fillRect(w / 2 - 10, h / 2 - 3, 7, 3);
 }
-function sBike(shirt, helm, pl) {
+function sBike(shirt, pl) {
   ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(2, 2, 9, 19, 0, 0, 7); ctx.fill();
   ctx.fillStyle = '#151515'; rr(-2.5, -20, 5, 13, 2.5); ctx.fill(); rr(-2.5, 8, 5, 13, 2.5); ctx.fill();
   ctx.fillStyle = '#555'; ctx.fillRect(-2, -9, 4, 22);
@@ -1049,37 +1112,210 @@ function sBike(shirt, helm, pl) {
   ctx.fillStyle = '#2c3e50'; rr(-6, 0, 4, 12, 2); ctx.fill(); rr(2, 0, 4, 12, 2); ctx.fill();
   ctx.fillStyle = shirt; ctx.beginPath(); ctx.ellipse(0, -3, 7.5, 6, 0, 0, 7); ctx.fill();
   ctx.strokeStyle = shirt; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(-5.5, -4); ctx.lineTo(-8.5, -10); ctx.moveTo(5.5, -4); ctx.lineTo(8.5, -10); ctx.stroke();
-  ctx.fillStyle = helm; ctx.beginPath(); ctx.arc(0, -4, 4.6, 0, 7); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1; ctx.stroke();
-  if (pl) { ctx.fillStyle = '#00e5ff'; ctx.fillRect(-1.3, -9.2, 2.6, 10); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(0, -3, 8.6, 7, 0, 0, 7); ctx.stroke(); }
+  if (pl) { ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(0, -3, 8.6, 7, 0, 0, 7); ctx.stroke(); }
   ctx.fillStyle = '#e53935'; ctx.fillRect(-2, 20, 4, 1.5);
 }
-function drawSpriteLive(e) {
+function drawSpriteLive(e, nd) { // nd: body only, the driver is drawn separately (bikes always; any vehicle that is reacting)
   switch (e.type) {
     case 'car': sCar(e.w, e.h, e.color, false); break;
     case 'auto': sAuto(e.w, e.h); break;
     case 'bus': sBus(e.w, e.h); break;
-    case 'bike': sBike(e.shirt, '#eceff1', false); break;
-    case 'pbike': sBike(PCOL, '#ffffff', true); break;
+    case 'bike': sBike(e.shirt, false); break;
+    case 'pbike': sBike(PCOL, true); break;
     case 'pcar': sCar(e.w, e.h, PCOL, true); break;
   }
+  if (!nd) drvFigure(e, idlePose(e));
 }
-// Vehicle sprites are pre-rendered once per (type, colour, size) into small bitmaps at the current render scale.
+// Vehicle sprites are pre-rendered once per (type, colour, driver, size) into small bitmaps at the current render scale.
+// vs = visual scale (the player's bike is drawn larger on upright phones; the caller applies the same scale to the context)
 const sprites = new Map(); let spriteScale = 0;
-function drawSprite(e, live) {
-  if (live || baking) return drawSpriteLive(e);
+function drawSprite(e, live, vs, nd) {
+  if (live || baking) return drawSpriteLive(e, nd);
+  vs = vs || 1;
   const gs = Math.max(gsx, gsy) * zs;
   if (gs !== spriteScale) { spriteScale = gs; sprites.clear(); }
-  const key = e.type + '|' + e.w + '|' + e.h + '|' + (e.type === 'car' ? e.color : e.type === 'bike' ? e.shirt : '');
+  const key = e.type + '|' + e.w + '|' + e.h + '|' + (e.type === 'car' ? e.color : e.type === 'bike' ? e.shirt : '') + '|' + dvOf(e) + (e.nocap ? 'n' : '') + (nd ? '|nd' : '') + '|' + vs;
   let sp = sprites.get(key);
   if (!sp) {
-    const hw = Math.ceil(e.w / 2) + 8, hh = Math.ceil(e.h / 2) + 8;
-    const c = document.createElement('canvas'); c.width = Math.ceil(hw * 2 * gs); c.height = Math.ceil(hh * 2 * gs);
+    const hw = Math.ceil(e.w / 2) + 8, hh = Math.ceil(e.h / 2) + 8, g2 = gs * vs;
+    const c = document.createElement('canvas'); c.width = Math.ceil(hw * 2 * g2); c.height = Math.ceil(hh * 2 * g2);
     const g = c.getContext('2d'), prev = ctx, pb = baking;
     ctx = g; baking = true;
-    try { g.setTransform(c.width / (hw * 2), 0, 0, c.height / (hh * 2), hw * c.width / (hw * 2), hh * c.height / (hh * 2)); drawSpriteLive(e); } finally { ctx = prev; baking = pb; }
+    try { g.setTransform(c.width / (hw * 2), 0, 0, c.height / (hh * 2), hw * c.width / (hw * 2), hh * c.height / (hh * 2)); drawSpriteLive(e, nd); } finally { ctx = prev; baking = pb; }
     sp = { c, hw, hh }; sprites.set(key, sp);
   }
   ctx.drawImage(sp.c, -sp.hw, -sp.hh, sp.hw * 2, sp.hh * 2);
+}
+
+/* ------------------------------------------------------------------ people: drivers, riders and their reactions (drawing only: restyle freely) */
+const SKIN = ['#e0ac69', '#b97a4a', '#8d5524'], CAPC = ['#37474f', '#eceff1', '#1565c0'], HAIR = '#1b1b1b';
+const isBike = e => e.type === 'bike' || e.type === 'pbike';
+const dvOf = e => (e.dv === undefined ? 1 : e.dv) % 3;
+const shirtOf = e => isBike(e) ? (e.shirt || PCOL) : SHIRTS[dvOf(e) * 2 + 1];
+const capOf = e => e.nocap ? null : e.type === 'pbike' ? '#ffffff' : isBike(e) ? '#eceff1' : CAPC[dvOf(e)];
+function drvA(e) { // where the head sits, in the vehicle's local frame (x to the right, -y is forward)
+  switch (e.type) {
+    case 'car': case 'pcar': return { x: e.w / 2 - 4, y: -3, sh: 1 };
+    case 'bus': return { x: e.w / 2 - 7, y: -e.h / 2 + 8, sh: 1 };
+    case 'auto': return { x: 0, y: -e.h / 2 + 17, sh: 1 };
+    default: return { x: 0, y: -4, sh: 0 };
+  }
+}
+function limb(m, sl, sk) { // arm: [shoulder x, y, elbow x, y, hand x, y, width, hand radius]
+  const w = m[6] || 2.8; ctx.lineCap = 'round'; ctx.lineWidth = w; // one stroke per arm (sleeve colour to the elbow would cost a second path)
+  ctx.strokeStyle = sk; ctx.beginPath(); ctx.moveTo(m[0], m[1]); ctx.lineTo(m[2], m[3]); ctx.lineTo(m[4], m[5]); ctx.stroke(); ctx.lineCap = 'butt';
+  ctx.fillStyle = sk; ctx.beginPath(); ctx.arc(m[4], m[5], m[7] || w * 0.62, 0, 7); ctx.fill();
+}
+function drvHead(e, x, y, sk, cap) {
+  const b = isBike(e);
+  if (cap) {
+    ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(x, y, b ? 5.2 : 4.7, 0, 7); ctx.fill(); // dark rim doubles as the outline and the shadow
+    ctx.fillStyle = cap; ctx.beginPath(); ctx.arc(x, y, b ? 4.4 : 3.9, 0, 7); ctx.fill();
+    if (!b) { ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(x - 2.4, y - 5, 4.8, 1.6); } // cap peak (forward is -y)
+  } else { ctx.fillStyle = sk; ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill(); ctx.fillStyle = HAIR; ctx.beginPath(); ctx.arc(x, y + 0.5, 3.5, 0, 7); ctx.fill(); }
+}
+function drvFigure(e, p) { // the person, in the vehicle's local frame. p = pose (see idlePose / drvPose)
+  const a = drvA(e), sk = SKIN[dvOf(e)], sh = shirtOf(e);
+  ctx.save(); ctx.translate(a.x, a.y); if (p.k && p.k !== 1) ctx.scale(p.k, p.k);
+  if (a.sh) { ctx.fillStyle = sh; ctx.beginPath(); ctx.ellipse(-1, 3.2, 5.4, 3.8, 0, 0, 7); ctx.fill(); }
+  for (const m of p.arms) limb(m, sh, sk);
+  if (p.hands) { ctx.fillStyle = sk; for (const sd of [-1, 1]) if (p.hands === true || p.hands === sd) { ctx.beginPath(); ctx.arc(sd * 8.5, -6, 1.9, 0, 7); ctx.fill(); } }
+  drvHead(e, p.hx || 0, p.hy || 0, sk, capOf(e));
+  if (e.type === 'pbike') { ctx.fillStyle = '#00e5ff'; ctx.fillRect(-1.3, -5.2, 2.6, 10); }
+  if (p.top) for (const m of p.top) limb(m, sh, sk);
+  if (p.phone) { ctx.save(); ctx.translate(p.phone[0] - 0.5, p.phone[1] - 1.5); ctx.rotate(0.35); ctx.fillStyle = '#212121'; ctx.fillRect(-2.7, -4.6, 5.4, 9.2); ctx.fillStyle = '#4fc3f7'; ctx.fillRect(-2.1, -3.9, 4.2, 7.8); ctx.fillStyle = '#e1f5fe'; ctx.fillRect(-2.1, -3.9, 4.2, 2.2); ctx.restore(); }
+  ctx.restore();
+}
+const IDLE_BIKE = { arms: [], hands: true }, IDLE_WIN = { arms: [[2, 3.2, 7.5, 4.6, 9.8, 0.4, 2.6]] }, IDLE_NONE = { arms: [] };
+function idlePose(e) { return isBike(e) ? IDLE_BIKE : (e.type === 'car' || e.type === 'pcar' || e.type === 'bus') ? IDLE_WIN : IDLE_NONE; }
+function tellOf(e) { // the offender's cocky tell, matched to the violation
+  return !active(e) ? null : e.kind === 'cutter' ? 'phone' : e.kind === 'speeder' ? 'music' : (e.kind === 'wrong' || e.type !== 'bike') ? 'wave' : 'phone';
+}
+function drvPose(e, t) { // exaggerated live pose for a reacting driver or an offender's tell (poses are sized up so they read on a phone)
+  const bike = isBike(e), R = e.rx, K = POR ? 1.75 : 1.5, KT = POR ? 1.5 : 1.3;
+  const sx = bike ? 5.5 : 2, sy = bike ? 1 : 3.2, lx = bike ? -5.5 : -4;
+  if (R) {
+    const q = R.t, ls = R.side * (e.dir < 0 ? -1 : 1);
+    if (R.k === 'slap') { const d = Math.exp(-4 * q); return { k: K, arms: [], hands: bike, hx: ls * 8 * d * Math.cos(q * 15), hy: -d }; }
+    if (R.k === 'angry') {
+      const s1 = Math.sin(q * 24), s2 = Math.sin(q * 24 + 1.2), arms = [[sx, sy, sx + 7, sy - 2.5, sx + 10 + s1 * 1.3, sy - 9.5 + s2 * 2.6, 3, 3.5]];
+      if (bike) arms.push([-sx, sy, -sx - 7, sy - 2.5, -sx - 10 - s1 * 1.3, sy - 9.5 - s2 * 2.6, 3, 3.5]);
+      return { k: K, arms, hx: bike ? 0 : 4.5 + Math.sin(q * 26), hy: -1 };
+    }
+    if (R.k === 'sheep') return { k: K, arms: [], hands: bike, top: [[sx, sy, sx + 1.5, sy + 0.5, 1.2, -1.6, 3, 3.6]], hx: -0.4, hy: 2.4 };
+    if (R.k === 'protest') {
+      const w1 = Math.sin(q * 14) * 1.6;
+      return { k: K, arms: [[sx, sy, sx + 6.5, sy - 1.5, sx + 9.5 + w1, sy - 11, 3, 3.2], [lx, sy, lx - 6.5, sy - 1.5, lx - 9.5 - w1, sy - 11 + w1, 3, 3.2]], hx: bike ? 0 : 4, hy: -1 };
+    }
+  }
+  const tl = tellOf(e);
+  if (tl === 'wave') { const a = -1.15 + Math.sin(t * 12) * 0.75, ex = sx + 6; return { k: KT, arms: [[sx, sy, ex, sy - 0.5, ex + 8.5 * Math.cos(a), sy - 0.5 + 8.5 * Math.sin(a), 3, 3]], hands: bike ? -1 : 0 }; }
+  if (tl === 'phone') return { k: KT, arms: [[sx, sy, sx + 4, sy - 1, 3.4, -3, 3]], hands: bike ? -1 : 0, hx: Math.sin(t * 5) * 0.6, phone: [3.4, -3.4] };
+  if (tl === 'music') { const b = Math.sin(t * 14); return { k: KT, arms: [[sx, sy, sx + 6, sy + 0.5, sx + 8.5, sy - 3 + b * 2, 3]], hands: bike ? -1 : 0, hy: b * 1.1 }; }
+  return idlePose(e);
+}
+function drvTell(e, t) { // the offender's tell: just the moving arm / phone, on top of the baked driver
+  const p = drvPose(e, t), a = drvA(e); if (!p.arms.length) return;
+  ctx.save(); ctx.translate(a.x, a.y); ctx.scale(p.k, p.k);
+  limb(p.arms[0], null, SKIN[dvOf(e)]);
+  if (p.phone) { ctx.translate(p.phone[0] - 0.5, p.phone[1] - 1.5); ctx.rotate(0.35); ctx.fillStyle = '#212121'; ctx.fillRect(-2.7, -4.6, 5.4, 9.2); ctx.fillStyle = '#4fc3f7'; ctx.fillRect(-2.1, -3.9, 4.2, 7.8); }
+  ctx.restore();
+}
+function drvScr(e, y) { // head position on screen (world frame), for the unrotated effects
+  const a = drvA(e), r = (e.dir < 0 ? Math.PI : 0) + e.ang + (e.dir < 0 ? -1 : 1) * e.lean, c = Math.cos(r), s = Math.sin(r);
+  return { x: e.x + a.x * c - a.y * s, y: y + a.x * s + a.y * c };
+}
+function star5(x, y, r, rot) { ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = rot + i * Math.PI / 5 - Math.PI / 2, d = i % 2 ? r * 0.45 : r; ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d); } ctx.closePath(); }
+function note(x, y, s, col) { // music note (drawn with paths: no font dependency)
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (let p = 0; p < 2; p++) {
+    const o = p ? 0 : s * 0.16; ctx.fillStyle = ctx.strokeStyle = p ? col : '#111'; ctx.lineWidth = s * 0.2 + o * 2;
+    ctx.beginPath(); ctx.ellipse(x, y, s * 0.5 + o, s * 0.36 + o, -0.45, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x + s * 0.44, y - s * 0.1); ctx.lineTo(x + s * 0.44, y - s * 1.35); ctx.lineTo(x + s * 0.95, y - s * 0.85); ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
+}
+const BUBW = {};
+function fxBmp(key, hw, hh, fn) { // cached bitmap drawn with the normal (ctx-based) drawing code; fn runs with ctx = the bitmap, origin at its centre
+  return pfxBmp(key + '@' + ZM, hw, hh, g => { const prev = ctx, pb = baking; ctx = g; baking = true; try { fn(); } finally { ctx = prev; baking = pb; } });
+}
+function bubble(x, y, text, col, sc, dir) { // comic speech bubble, tail pointing down towards dir (+1 right, -1 left)
+  const k = 1 / tz, fs = 20 * k; // minFont() never exceeds 18, so the size is constant: that keeps the glyph cache warm
+  let r = BUBW[text]; if (r === undefined) { ctx.font = 'bold 100px "Trebuchet MS",Verdana,Arial,sans-serif'; r = BUBW[text] = ctx.measureText(text).width / 100; }
+  const w = r * fs + 14 * k, h = fs + 8 * k, hw = w / 2 + 4 * k, hh = h / 2 + 12 * k;
+  x = clamp(x, VX0 + hw * sc + 3, VX0 + VW - hw * sc - 3);
+  const bm = fxBmp('bub' + text + col + dir, hw, hh, () => {
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#212121'; ctx.lineWidth = 2 * k; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(-w * 0.12, h / 2 - 1); ctx.lineTo(dir * w * 0.3, h / 2 + 10 * k); ctx.lineTo(w * 0.12, h / 2 - 1); ctx.closePath(); ctx.fill(); ctx.stroke();
+    rr(-w / 2, -h / 2, w, h, h / 2.4); ctx.fill(); ctx.stroke();
+    T(text, 0, 0.5 * k, fs, col, 'center', 'bold');
+  });
+  ctx.drawImage(bm.c, x - hw * sc, y - hh * sc, hw * 2 * sc, hh * 2 * sc);
+}
+function drawReactFx(e, y, t) { // unrotated reaction effects: music notes, dizzy stars, sweat, angry / protest bubbles
+  const R = e.rx, tl = !R && tellOf(e);
+  if (!R && tl !== 'music') return;
+  const k = 1 / tz, ex = POR ? 1.4 : 1.2, hp = drvScr(e, y), side = e.x >= P.x ? 1 : -1;
+  if (tl === 'music') {
+    const cols = ['#ffeb3b', '#ff80ab', '#80d8ff'];
+    for (let i = 0; i < 3; i++) { const ph = (t * 0.9 + i / 3) % 1, nb = fxBmp('nt' + i, 9, 14, () => note(0, 4, 8, cols[i])), nx = hp.x + (i - 1) * 9 * ex + Math.sin(ph * 6 + i) * 3, ny = hp.y - 8 * ex - ph * 26 * ex; ctx.globalAlpha = Math.sin(ph * Math.PI); ctx.drawImage(nb.c, nx - 9 * ex, ny - 14 * ex + 4 * ex, 18 * ex, 28 * ex); }
+    ctx.globalAlpha = 1; return;
+  }
+  const q = R.t; ctx.globalAlpha = Math.min(1, (R.dur - q) / 0.4);
+  if (R.k === 'slap') {
+    const n = 2, sb = fxBmp('dz', 6, 6, () => { ctx.fillStyle = '#ffeb3b'; ctx.strokeStyle = '#6d4c00'; ctx.lineWidth = 1; ctx.lineJoin = 'round'; star5(0, 0, 4.8, 0); ctx.fill(); ctx.stroke(); }), sz = 6 * ex;
+    for (let i = 0; i < n; i++) { const a = q * 8 + i * Math.PI * 2 / n; ctx.drawImage(sb.c, hp.x + Math.cos(a) * 12 * ex - sz, hp.y - 12 * ex + Math.sin(a) * 5 * ex - sz, sz * 2, sz * 2); }
+  } else if (R.k === 'sheep') {
+    const wb = fxBmp('sw', 6, 8, () => { ctx.fillStyle = '#4fc3f7'; ctx.strokeStyle = '#01579b'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.arc(0, 2.6, 3, 0, 7); ctx.moveTo(-2.7, 1.6); ctx.lineTo(0, -5); ctx.lineTo(2.7, 1.6); ctx.fill(); ctx.stroke(); });
+    for (let i = 0; i < 2; i++) { const dx = hp.x + side * (8 + i * 5) * ex, dy = hp.y - (6 - i * 3) * ex + 2 * Math.sin(q * 6 + i * 2), z = (1 - i * 0.28) * ex; ctx.drawImage(wb.c, dx - 6 * z, dy - 8 * z, 12 * z, 16 * z); }
+  } else {
+    const ang = R.k === 'angry';
+    bubble(e.x + side * (e.w / 2 + 22), y - e.h * 0.3 - 8 + Math.sin(q * 18) * 1.2, ang ? '#@*!' : '?!', ang ? '#c62828' : '#e65100', q < 0.07 ? 0.6 : q < 0.14 ? 0.8 : 1, -side);
+  }
+  ctx.globalAlpha = 1;
+}
+function starBmp(c1, c2) { // cached comic starburst (behind THWACK / BAM)
+  return pfxBmp('star' + c1 + c2, 75, 60, g => {
+    const spike = (R, r, off) => { g.beginPath(); for (let i = 0; i < 22; i++) { const a = off + i * Math.PI / 11, q = i % 2 ? r : R * (0.86 + 0.14 * h1(i, 7)); g.lineTo(Math.cos(a) * q * 1.25, Math.sin(a) * q); } g.closePath(); };
+    g.lineJoin = 'round'; spike(54, 33, 0.2); g.fillStyle = c2; g.fill(); g.strokeStyle = '#3e2723'; g.lineWidth = 3; g.stroke();
+    spike(42, 25, 0.2); g.fillStyle = c1; g.fill();
+  });
+}
+function drawBursts(cam) {
+  for (const b of S.bursts) {
+    const k = b.t / 0.6, sc = k < 0.15 ? 0.35 + k / 0.15 * 0.85 : 1.2 - 0.2 * Math.min(1, (k - 0.15) / 0.3), R = b.sz * sc, y = PY - (b.wy - cam), bm = starBmp(b.c1, b.c2);
+    ctx.save(); ctx.translate(b.x, y); ctx.rotate(b.rot); ctx.globalAlpha = (k < 0.5 ? 1 : 1 - (k - 0.5) / 0.5) * 0.92;
+    ctx.drawImage(bm.c, -R * 1.25, -R, R * 2.5, R * 2); ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawSkids(cam) {
+  if (!S.skids.length) return;
+  const sy = w => PY - (w - cam), lo = cam - LO - 20, hi = cam + HI + 20;
+  ctx.lineWidth = 2.2; ctx.lineCap = 'butt';
+  for (let pass = 0; pass < 2; pass++) { // two fade steps keep it to two strokes
+    ctx.strokeStyle = pass ? 'rgba(12,12,16,.2)' : 'rgba(12,12,16,.4)'; ctx.beginPath(); let any = false;
+    for (const q of S.skids) { if ((S.t - q[4] > 4.5) !== (pass === 1) || (q[1] < lo && q[3] < lo) || (q[1] > hi && q[3] > hi)) continue; ctx.moveTo(q[0], sy(q[1])); ctx.lineTo(q[2], sy(q[3])); any = true; }
+    if (any) ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
+}
+function drawPart(p, y, a) { // the cosmetic particle types
+  if (p.type === 'puff') { const pb = fxBmp('pf', 8, 8, () => { ctx.fillStyle = '#dcdcdc'; ctx.beginPath(); ctx.arc(0, 0, 8, 0, 7); ctx.fill(); }); ctx.globalAlpha = a * 0.42; ctx.drawImage(pb.c, p.x - p.r, y - p.r, p.r * 2, p.r * 2); }
+  else if (p.type === 'cap' || p.type === 'hub') {
+    ctx.globalAlpha = Math.min(1, a * 3); ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(p.x, y, 5, 3, 0, 0, 7); ctx.fill();
+    ctx.save(); ctx.translate(p.x, y - p.z); ctx.rotate(p.rot); ctx.lineWidth = 1.3;
+    if (p.type === 'cap') { ctx.fillStyle = p.col; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 5.4, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(-3, -6.8, 6, 2); }
+    else if (p.sub === 'slip') { ctx.fillStyle = p.col; ctx.strokeStyle = '#222'; rr(-3.6, -8, 7.2, 16, 3.4); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fillRect(-3.6, -2.6, 7.2, 2.6); }
+    else { ctx.fillStyle = p.col; ctx.strokeStyle = '#455a64'; ctx.beginPath(); ctx.arc(0, 0, 6, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#90a4ae'; ctx.beginPath(); ctx.arc(0, 0, 2.4, 0, 7); ctx.fill(); ctx.strokeStyle = '#78909c'; ctx.beginPath(); for (let i = 0; i < 4; i++) { ctx.moveTo(Math.cos(i * 1.57) * 2.4, Math.sin(i * 1.57) * 2.4); ctx.lineTo(Math.cos(i * 1.57) * 5.6, Math.sin(i * 1.57) * 5.6); } ctx.stroke(); }
+    ctx.restore();
+  } else if (p.type === 'slip') {
+    const t = p.t, sc = Math.min(1, 0.3 + t * 3.2), fl = 0.3 + 0.7 * Math.abs(Math.cos(t * 8 + p.ph)), fa = t > p.life - 0.5 ? (p.life - t) / 0.5 : 1;
+    ctx.globalAlpha = Math.max(0, fa); ctx.save(); ctx.translate(p.x + (t > 0.35 ? Math.sin(t * 7 + p.ph) * 6 : 0), y); ctx.rotate(p.r0 + (t > 0.35 ? Math.sin(t * 6 + p.ph) * 0.8 : 0)); ctx.scale(sc * fl, sc);
+    ctx.fillStyle = '#fafafa'; ctx.strokeStyle = '#757575'; ctx.lineWidth = 1; ctx.fillRect(-8, -10.5, 16, 21); ctx.strokeRect(-8, -10.5, 16, 21);
+    ctx.fillStyle = '#d50000'; ctx.fillRect(-8, -10.5, 16, 5); ctx.fillStyle = '#9e9e9e'; ctx.fillRect(-5.5, -2, 11, 1.6); ctx.fillRect(-5.5, 2, 11, 1.6); ctx.fillRect(-5.5, 6, 7, 1.6);
+    ctx.restore();
+  }
 }
 
 /* ------------------------------------------------------------------ entity draw */
@@ -1107,7 +1343,9 @@ function drawEnt(e, cam, t) {
   ctx.save(); ctx.translate(e.x, y);
   const wob = e.wob > 0 ? Math.sin(e.st * 26) * 0.22 * Math.min(1, e.wob / 0.5) : 0;
   ctx.rotate((e.dir < 0 ? Math.PI : 0) + e.ang + wob + (e.dir < 0 ? -1 : 1) * e.lean);
-  drawSprite(e);
+  const lv = !!e.rx; // live driver only while reacting (a few seconds); everyone else has the driver baked into the cached sprite
+  drawSprite(e, false, 1, lv);
+  if (lv) drvFigure(e, drvPose(e, t)); else if (act) drvTell(e, t);
   if (act) {
     ctx.strokeStyle = 'rgba(255,30,30,' + (0.7 + 0.3 * Math.sin(t * 9)) + ')'; ctx.lineWidth = 3;
     rr(-e.w / 2 - 3, -e.h / 2 - 3, e.w + 6, e.h + 6, 9); ctx.stroke();
@@ -1117,6 +1355,7 @@ function drawEnt(e, cam, t) {
 function drawEntOverlay(e, cam, t) {
   const y = PY - (e.wy - cam); if (y < PY - HI - 60 || y > PY + LO + 60) return;
   const k = 1 / tz; // sizes below are in on-screen logical px; the zoomed world scales them back up
+  if (e.rx || e.kind) drawReactFx(e, y, t);
   if (active(e)) {
     const r = Math.hypot(e.w, e.h) / 2 + 9, f = clamp(e.off.t / 10, 0, 1);
     ctx.lineCap = 'round';
@@ -1147,6 +1386,7 @@ function pfxBmp(key, hw, hh, fn) { // bitmap covering [-hw,hw]x[-hh,hh] logical 
   }
   return b;
 }
+const PBIKE_VS = 1.2, PV_B = { type: 'pbike', w: 16, h: 40, dv: 1 }, PV_C = { type: 'pcar', w: 34, h: 62, dv: 1 };
 function drawPlayerGround(cam, t) { // under all traffic: headlight cone + pulsing cyan ground ring
   const sp = S.spec, y = PY, w = sp.w, h = sp.h;
   const bm = pfxBmp('beam' + S.veh, w / 2 + 52, 100, g => {
@@ -1177,7 +1417,9 @@ function drawPlayer(cam, t) {
     ctx.globalAlpha = 0.5 + 0.4 * Math.abs(Math.sin(S.inv * 14)); ctx.strokeStyle = '#fff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.ellipse(P.x, y, sp.w / 2 + 12, sp.h / 2 + 10, 0, 0, 7); ctx.stroke(); ctx.globalAlpha = 1;
   }
   ctx.save(); ctx.translate(P.x, y); ctx.rotate(P.ang);
-  drawSprite({ type: S.veh === 'bike' ? 'pbike' : 'pcar', w: sp.w, h: sp.h });
+  const vs = S.veh === 'bike' && POR ? PBIKE_VS : 1, pv = S.veh === 'bike' ? PV_B : PV_C; // visual only: collision box, slap range and lane splitting use sp.w / sp.h
+  if (vs !== 1) ctx.scale(vs * 0.92, vs); // 1.2x long, ~1.1x wide: keeps near misses from looking like overlaps
+  drawSprite(pv, false, vs, false);
   ctx.restore();
   // slap hand
   if (S.slapAnim) {
@@ -1211,12 +1453,13 @@ function drawFx(cam) {
     if (p.type === 'spark') { ctx.globalAlpha = a; ctx.fillStyle = p.col; ctx.fillRect(p.x - p.r / 2, y - p.r / 2, p.r, p.r); }
     else if (p.type === 'fruit') { ctx.globalAlpha = Math.min(1, a * 2); ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(p.x, y, p.r, p.r * 0.6, 0, 0, 7); ctx.fill(); ctx.fillStyle = p.col; ctx.beginPath(); ctx.arc(p.x, y - p.z, p.r, 0, 7); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.arc(p.x - 1, y - p.z - 1, p.r * 0.3, 0, 7); ctx.fill(); }
     else if (p.type === 'smoke') { ctx.globalAlpha = a * 0.5; ctx.fillStyle = p.col; ctx.beginPath(); ctx.arc(p.x, y, p.r, 0, 7); ctx.fill(); }
+    else drawPart(p, y, a);
     ctx.globalAlpha = 1;
   }
   for (const s of S.stamps) {
     if (s.me) continue;
     const e = s.e, y = sy(e.wy), a = Math.min(1, s.t * 2), sc = 1 + Math.max(0, s.t - 1.5) * 3;
-    ctx.save(); ctx.translate(e.x, y - 8); ctx.rotate(-0.22); ctx.scale(sc / tz * 1.15, sc / tz * 1.15); ctx.globalAlpha = a;
+    ctx.save(); ctx.translate(e.x, y - e.h / 2 - 26); ctx.rotate(-0.22); ctx.scale(sc / tz * 1.15, sc / tz * 1.15); ctx.globalAlpha = a;
     ctx.fillStyle = 'rgba(255,255,255,.85)'; rr(-78, -17, 156, 34, 5); ctx.fill();
     ctx.strokeStyle = '#d50000'; ctx.lineWidth = 4; rr(-78, -17, 156, 34, 5); ctx.stroke();
     T('CHALLAN ₹1000', 0, 1, 20, '#d50000', 'center', 'bold');
@@ -1375,8 +1618,8 @@ function drawCards(t) {
     ctx.fillStyle = on ? 'rgba(25,118,210,.35)' : 'rgba(255,255,255,.07)'; rr(b.x, b.y, b.w, b.h, 12); ctx.fill();
     ctx.strokeStyle = on ? '#ffeb3b' : 'rgba(255,255,255,.25)'; ctx.lineWidth = on ? 4 : 2; ctx.stroke();
     T(sp.name, bx + 22, b.y + 28, 26, on ? '#ffeb3b' : '#fff', 'left', 'bold');
-    ctx.save(); ctx.translate(bx + 70, b.y + 125); ctx.scale(2.0, 2.0); ctx.rotate(Math.sin(t * 1.5) * 0.06); drawSprite({ type: v === 'bike' ? 'pbike' : 'pcar', w: sp.w, h: sp.h }, true); ctx.restore();
-    const x = bx + 108;
+    const cs = v === 'bike' ? 2.0 : 1.7; ctx.save(); ctx.translate(bx + 54, b.y + 128); ctx.scale(cs, cs); ctx.rotate(Math.sin(t * 1.5) * 0.06); drawSprite({ type: v === 'bike' ? 'pbike' : 'pcar', w: sp.w, h: sp.h }, true); ctx.restore();
+    const x = bx + 112;
     if (v === 'bike') { statBar(x, b.y + 70, 'TOP SPEED', 0.95, '#69f0ae'); statBar(x, b.y + 95, 'STEERING', 0.95, '#69f0ae'); statBar(x, b.y + 120, 'DENTS', 0.3, '#ff8a80'); T('3 hits • squeezes between lanes', x, b.y + 148, 12, '#cfd8dc', 'left', 'normal'); T('Best at: SLAPPING', x, b.y + 170, 14, '#ffd54f', 'left', 'bold'); }
     else { statBar(x, b.y + 70, 'TOP SPEED', 0.65, '#ffd740'); statBar(x, b.y + 95, 'STEERING', 0.45, '#ffd740'); statBar(x, b.y + 120, 'DENTS', 0.7, '#69f0ae'); T('6 hits • needs a full lane', x, b.y + 148, 12, '#cfd8dc', 'left', 'normal'); T('Best at: RAMMING', x, b.y + 170, 14, '#ffd54f', 'left', 'bold'); }
   }
@@ -1482,9 +1725,10 @@ function render(t) {
   if (mode === 'title') { drawTitle(titleT); return; }
   const cam = P.wy;
   ctx.save(); // screen-space shake, then the zoomed camera centred on the road
-  if (S.shake > 0) ctx.translate(rnd(-1, 1) * S.shake * 6, rnd(-1, 1) * S.shake * 6);
+  if (S.shake > 0 && !RM()) ctx.translate(rnd(-1, 1) * S.shake * 6, rnd(-1, 1) * S.shake * 6);
   camBegin();
   drawRoad(cam, t);
+  drawSkids(cam); drawBursts(cam);
   drawPlayerGround(cam, S.t);
   for (const e of S.ents) drawEnt(e, cam, S.t);
   drawDeck(cam);
@@ -1495,7 +1739,7 @@ function render(t) {
   ctx.restore();
   // dusk vignette
   ctx.drawImage(getVig(), 0, 0, W, H);
-  if (S.flash > 0) { ctx.fillStyle = 'rgba(255,255,255,' + clamp(S.flash / 0.35, 0, 1) * 0.85 + ')'; ctx.fillRect(0, 0, W, H); }
+  if (S.flash > 0) { ctx.fillStyle = 'rgba(255,255,255,' + clamp(S.flash / 0.35, 0, 1) * (RM() ? 0.3 : 0.85) + ')'; ctx.fillRect(0, 0, W, H); }
   drawArrows(cam, S.t);
   drawHUD(S.t);
   if (mode === 'paused') { const pcy = POR ? RB / 2 - 40 : H / 2; ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, 0, W, H); T('PAUSED', W / 2, pcy - 20, 60, '#ffeb3b', 'center', 'bold', '#b71c1c'); T(touchOn ? 'Tap anywhere to resume' : 'Press P to resume   •   M to mute', W / 2, pcy + 30, POR ? 22 : 18, '#fff', 'center', 'normal');
@@ -1710,29 +1954,43 @@ function drawUI(t) {
 }
 
 /* ------------------------------------------------------------------ loop */
-let last = 0, prevMode = 'title';
-let perfT0 = 0, perfN = 0, perfMute = 0;
-let adaptOff = false;
-function adaptRes(ts, raw) {
-  if (adaptOff) return; // if fps stays low for ~3 s, step the render resolution down (2 -> 1.5 -> 1)
-  if (raw > 250 || document.hidden) { perfT0 = 0; return; }
-  if (!perfT0 || ts < perfMute) { perfT0 = ts; perfN = 0; return; }
-  perfN++;
-  if (ts - perfT0 >= 3000) {
-    const fps = perfN * 1000 / (ts - perfT0);
-    if (fps < 48 && dprCap > 1 && Math.min(dprCap, window.devicePixelRatio || 1) > 1) { dprCap = Math.max(1, dprCap - 0.5); try { localStorage.setItem('rr_dprcap', String(dprCap)); } catch (e) { } fit(); perfMute = ts + 800; }
-    perfT0 = 0;
+/* Adaptive resolution. Nothing is remembered between page loads: every load starts at the full cap. Within a session it steps down when
+   fps stays low, and steps one step back up after sustained smooth play. A failed recovery (a step-down soon after a step-up) doubles the wait
+   and, after 3 of them, stops trying: no oscillation. */
+const AD = { t0: 0, n: 0, mute: 0, smooth: 0, need: 25000, lastUp: -1e9, fails: 0, off: false };
+function adaptRes(ts, raw, sim) {
+  if (AD.off && !sim) return;
+  if (raw > 250 || (document.hidden && !sim)) { AD.t0 = 0; return; }
+  if (!AD.t0 || ts < AD.mute) { AD.t0 = ts; AD.n = 0; return; }
+  AD.n++;
+  if (ts - AD.t0 >= 3000) {
+    const span = ts - AD.t0, fps = AD.n * 1000 / span, dev = window.devicePixelRatio || 1;
+    if (fps < 48 && dprCap > 1 && Math.min(dprCap, dev) > 1) {
+      dprCap = Math.max(1, dprCap - 0.5); AD.smooth = 0;
+      if (ts - AD.lastUp < 25000) { AD.fails++; AD.need = Math.min(160000, AD.need * 2); }
+      fit(); AD.mute = ts + 800;
+    } else if (fps >= 56 && mode === 'play' && dprCap < 2 && dev > dprCap && AD.fails < 3) {
+      AD.smooth += span;
+      if (AD.smooth >= AD.need) { dprCap = Math.min(2, dprCap + 0.5); AD.smooth = 0; AD.lastUp = ts; fit(); AD.mute = ts + 800; }
+    } else if (fps < 52) AD.smooth = 0;
+    AD.t0 = 0;
   }
 }
+let last = 0, prevMode = 'title';
 function frame(ts) {
+  const rdt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016);
   adaptRes(ts, last ? ts - last : 0);
-  const dt = Math.min(0.05, last ? (ts - last) / 1000 : 0.016); last = ts;
+  const dt = rdt; last = ts;
+  if (hsCool > 0) hsCool -= rdt;
   if (portrait() && mode === 'play') { mode = 'paused'; clearTouch(); } // rotate prompt pauses the game
   if (mode !== 'play' && (TS.sid != null || TS.bid != null || TS.aid != null || TS.hid != null)) clearTouch();
   if (prevMode === 'paused' && mode === 'play' && S) { S.ping = 1.5; S.youT = 2; } prevMode = mode; // resume => re-highlight the player
   if (mode === 'title') titleT += dt;
-  else if (mode === 'play') update(dt);
-  if (mode !== 'play') engineTick(false, 0);
+  else if (mode === 'play') {
+    if (hsT > 0) { hsT -= rdt; if (hsT <= 0) { hsT = 0; hsCool = 0.3; } } // hit-stop: freeze the world for a few frames (real time); input state is untouched
+    else update(dt);
+  }
+  if (mode !== 'play') { engineTick(false, 0); hsT = 0; }
   render(ts / 1000); drawUI(ts / 1000);
   requestAnimationFrame(frame);
 }
@@ -1743,7 +2001,7 @@ requestAnimationFrame(frame);
 window.__game = {
   get mode() { return mode; }, get S() { return S; }, get P() { return P; },
   start(v) { newGame(v || sel); }, setTime(s) { if (S) S.time = s; }, end(r) { endGame(r || 'time'); },
-  get touch() { return touchOn; }, get dprCap() { return dprCap; }, set dprCap(v) { adaptOff = true; dprCap = v; fit(); }, get layout() { return { W, H, POR, TB, RB, PY, AH, OX, ZM, PYS, BEH, roadFrac: 420 * ZM / W }; }, get ui() { return UI; }, get ts() { return TS; }, get dpr() { return dpr; }, get ctxScale() { return [gsx, gsy]; }, get action() { return TS.act; },
+  get touch() { return touchOn; }, get dprCap() { return dprCap; }, set dprCap(v) { AD.off = true; dprCap = v; fit(); }, AD, adapt: adaptRes, get hs() { return hsT; }, set hs(v) { hsT = v; }, get hsCool() { return hsCool; }, get partCap() { return partCap(); }, get layout() { return { W, H, POR, TB, RB, PY, AH, OX, ZM, PYS, BEH, roadFrac: 420 * ZM / W }; }, get ui() { return UI; }, get ts() { return TS; }, get dpr() { return dpr; }, get ctxScale() { return [gsx, gsy]; }, get action() { return TS.act; },
   spawn(kind, dy) { return spawnOffender(kind, dy); }, veh(type, x, wy, dir, v) { const e = mkVeh(type, x, wy, dir); if (v != null) e.v = e.cruise = v; S.ents.push(e); return e; }, keys, jmap: () => jmap, step(dt) { if (mode === 'play') update(dt); }
 };
 })();
