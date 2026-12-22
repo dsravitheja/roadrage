@@ -35,3 +35,7 @@ The install and offline features (`manifest.webmanifest`, `sw.js`, `icons/`) nee
 
 ## Design
 See [docs-spec.md](docs-spec.md) for the prototype spec.
+
+## Fonts
+
+The game embeds subsets of **Baloo 2** and **Baloo Tammudu 2** (Google Fonts, by Ek Type), used under the SIL Open Font License 1.1 (https://openfontlicense.org). Only the characters the game uses are included, as base64 WOFF2 inside `index.html`.

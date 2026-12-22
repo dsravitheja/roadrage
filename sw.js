@@ -3,7 +3,7 @@
      the cached copy is only used when offline or the network is slow.
    - everything else in the app shell (manifest, icons): CACHE-FIRST.
    Bump VERSION on every release that changes a cached file; old caches are deleted on activate. */
-const VERSION = 'roadrage-v1';
+const VERSION = 'roadrage-v2';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 
 self.addEventListener('install', e => {
