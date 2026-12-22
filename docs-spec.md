@@ -79,6 +79,8 @@ photo. **H** = horn (just for fun). **P** = pause. Ramming happens by driving in
 - The **BP meter** rises when offenders escape unpunished (+8, or +5 in rush hour) and when you take hits, and drains slowly (0.3/s). Successful
   punishments lower it.
 - The last 30 seconds are **rush hour**, announced by a banner and a sound. Vehicle speeds and normal traffic do not change.
+- **Player speed:** Normal (default), Fast (x1.2) or Full josh (x1.4), chosen on the title or pause screen or with V, saved in `rr_speed`. It multiplies the player's cruise speed, top speed and acceleration, capped at 280 units/s (112 km/h). Rash speeders scale by the same factor. Scoring, best score and rush hour are unaffected.
+- **Shareable scorecard:** the game over screen has a Share button (S). It draws a 1080x1350 PNG on the device and uses the share sheet, or downloads the picture and copies the text. Nothing is uploaded.
 - The best score (over both vehicles) is saved in the browser (`rr_best`), shown on the title and on the end screen.
 - **The run ends** when time runs out, when health reaches 0, or when BP maxes out ("You need chai.").
 - End screen: score, offenders punished vs escaped, best combo, and a Hyderabadi verdict line

@@ -251,7 +251,16 @@ const keys = {};
 function readBest() { try { const n = Number(localStorage.getItem('rr_best')); return isFinite(n) && n > 0 ? Math.floor(n) : 0; } catch (e) { return 0; } }
 let bestScore = readBest(); // best over all runs and both vehicles; 0 = none yet
 
+/* Player speed: Normal is the original game. The faster levels multiply the player's cruise, top speed and acceleration (never past PMAX), and rash speeders scale with them. */
+const SPD = [['Normal', 1], ['Fast', 1.2], ['Full josh', 1.4]], PMAX = 280;
+const SPD_EASE = 90; // world units/s^2: how quickly the player eases down after picking a slower level mid-run
+function readSpeed() { try { const i = ['0', '1', '2'].indexOf(localStorage.getItem('rr_speed')); return i > 0 ? i : 0; } catch (e) { return 0; } }
+let spd = readSpeed(), spdMsgT = 0;
+function setSpeed(i) { spd = i; try { localStorage.setItem('rr_speed', String(i)); } catch (e) { } }
+function cycleSpeed() { setSpeed((spd + 1) % SPD.length); if (mode === 'title') spdMsgT = 1.6; else toast('Speed: ' + SPD[spd][0]); }
+
 function newGame(veh) {
+  freeCard();
   const sp = SPEC[veh]; fxs = 0x2f6e2b1; hsT = 0; hsCool = 0;
   jmap = new Map();
   P = { x: laneX(1), wy: 0, v: 75, vx: 0, si: 0, ang: 0 };
@@ -260,7 +269,7 @@ function newGame(veh) {
     st: { offenders: 0, slap: 0, ram: 0, photo: 0, escaped: 0, hits: 0, bestCombo: 0, bonus: 0, hitBy: 0 },
     ents: [], parts: [], pops: [], toasts: [], stamps: [], banner: null, skids: [], slideT: 0,
     trT: 0, offT: 3, slapT: 0, photoT: 0, hornT: 0, slapAnim: null, vf: 0, flash: 0, shake: 0, inv: 0,
-    ping: 1.5, youT: 0, rush: false, seenT: -9, newBest: false, wrongT: 0, wrongWarned: false, pf: sp.h / 2, honkT: 0, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
+    ping: 1.5, youT: 0, spdLo: spd, rush: false, seenT: -9, newBest: false, wrongT: 0, wrongWarned: false, pf: sp.h / 2, honkT: 0, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
   };
   updJunctions(0);
   for (let i = 0; i < 120; i++) { // initial population
@@ -324,7 +333,7 @@ function spawnOffender(kind, dy) {
     const ls = [0, 1, 2].filter(l => Math.abs(laneX(l) - P.x) > 50 && laneFree(l, wy, 110)).sort(() => Math.random() - 0.5);
     if (!ls.length) return null;
     e = mkVeh('car', laneX(ls[0]), wy, 1); e.color = pick(['#d8e04a', '#f2c230', '#f08a3c']);
-    e.v = e.cruise = Math.max(P.v + 65, 165); e.kind = 'speeder'; e.base = e.x; e.ph = rnd(0, 6); e.clipCD = 0; e.clipped = new Set();
+    e.v = e.cruise = Math.max(P.v + 65, 165 * SPD[spd][1]); e.kind = 'speeder'; e.base = e.x; e.ph = rnd(0, 6); e.clipCD = 0; e.clipped = new Set();
     becomeOffender(e, 'Speeding');
   }
   if (e) S.ents.push(e);
@@ -518,8 +527,9 @@ function driveNormal(e, dt) {
     if (dy > -150 && dy < 95 && Math.abs(e.x - P.x) < (e.w + S.spec.w) / 2 + 30) ddx += Math.sign(e.x - P.x || 1) * 90; // dodge the player from behind, until fully past (the world is slower now, so the weave needs longer to be outrun)
     e.x += clamp(ddx, -170 * dt, 170 * dt); e.lean = lerp(e.lean, clamp(ddx * 0.01, -0.3, 0.3), Math.min(1, dt * 8));
     if (e.wy > P.wy + 120 && Math.random() < dt * 0.4) e.base = clamp(e.base + rnd(-60, 60), laneX(0), laneX(2));
-    const tv = dy < 230 ? clamp(P.v + 35, 145, 165) : 140;
-    accelTo(e, Math.max(tv, dy < 0 ? P.v + 60 : 0), dt); if (e.v > 260) e.v = 260;
+    const k = SPD[spd][1], tv = dy < 230 ? clamp(P.v + 35, 145 * k, 165 * k) : 140 * k;
+    e.acc = VT.car.acc * k;
+    accelTo(e, Math.max(tv, dy < 0 ? P.v + 60 : 0), dt); if (e.v > 260 * k) e.v = 260 * k;
     e.wy += e.v * dt;
     // clip other vehicles
     e.clipCD -= dt;
@@ -778,19 +788,21 @@ function update(dt) {
   // ---- player control
   const thr = keys.ArrowUp || keys.KeyW, br = keys.ArrowDown || keys.KeyS || (touchOn && TS.brake);
   const L = keys.ArrowLeft || keys.KeyA, R = keys.ArrowRight || keys.KeyD;
-  if (thr) P.v += sp.acc * dt;
+  const k = SPD[spd][1], top = Math.min(PMAX, sp.maxV * k), acc = sp.acc * k, v0 = P.v;
+  S.spdLo = Math.min(S.spdLo, spd);
+  if (thr) P.v += acc * dt;
   else if (touchOn) { // touch: auto-cruise that follows slower same-lane traffic (adaptive), so a hands-off player does not rear-end cars
-    let cr = sp.maxV * 0.78;
+    let cr = Math.min(PMAX, sp.maxV * 0.78 * k);
     for (const e of S.ents) {
       if (e.dir < 0 || e.wy <= P.wy || Math.abs(e.x - P.x) > (e.w + sp.w) / 2 + 6) continue;
       const gap = e.wy - P.wy - (e.h + sp.h) / 2; if (gap > 300) continue;
       const al = gap < 6 ? e.v * 0.5 : e.v + Math.sqrt(2 * DEC * (gap - 6)); if (al < cr) cr = al;
     }
-    if (P.v < cr) P.v = Math.min(cr, P.v + sp.acc * dt); else P.v = Math.max(cr, P.v - Math.max(sp.drag, sp.brake * 0.6) * dt);
+    if (P.v < cr) P.v = Math.min(cr, P.v + acc * dt); else P.v = Math.max(cr, P.v - Math.max(sp.drag, sp.brake * 0.6) * dt);
   }
   else P.v -= sp.drag * dt;
   if (br) P.v -= sp.brake * dt;
-  P.v = clamp(P.v, 0, sp.maxV);
+  P.v = clamp(P.v, 0, Math.max(top, v0 - SPD_EASE * dt));
   const ks = (R ? 1 : 0) - (L ? 1 : 0), steer = ks || (touchOn ? TS.steer : 0), ss = Math.min(1, 0.35 + P.v / 70);
   let pull = 0, agil = sp.agil;
   if (touchOn) { // steer assist: settle faster when released, extra pull toward a highlighted slap target
@@ -918,6 +930,72 @@ function endGame(reason) {
   const sc = Math.floor(S.score); bestScore = Math.max(bestScore, readBest()); S.newBest = sc > bestScore;
   if (S.newBest) { bestScore = sc; try { localStorage.setItem('rr_best', String(sc)); } catch (e) { } }
   if (reason === 'time') sfx.ding(); else sfx.buzz();
+  overAt = performance.now(); freeCard(); const run = cardRun;
+  setTimeout(() => { if (run === cardRun && mode === 'over' && !shareFile) makeCard(); }, 300); // once the panel is on screen, so a tap on Share can call share() at once
+}
+
+/* ------------------------------------------------------------------ shareable scorecard (drawn and shared on the device; nothing is uploaded) */
+const GAME_URL = 'https://dsravitheja.github.io/roadrage/';
+let shareFile = null, cardRun = 0, sharing = false, shareArm = false, shareMsg = '', shareMsgT = 0, overAt = 0;
+function freeCard() { shareFile = null; cardRun++; shareMsg = ''; shareMsgT = 0; shareArm = false; }
+function wrap2(s, size, maxW) { // one line if it fits, else the most even two-line split
+  ctx.font = '800 ' + size + 'px ' + FONT;
+  if (ctx.measureText(s).width <= maxW) return [s];
+  const w = s.split(' '); let best = [s], bw = 1e9;
+  for (let i = 1; i < w.length; i++) { const a = w.slice(0, i).join(' '), b = w.slice(i).join(' '), m = Math.max(ctx.measureText(a).width, ctx.measureText(b).width); if (m < bw) { bw = m; best = [a, b]; } }
+  return best;
+}
+function paintCard() { // 540 x 675 logical units, drawn at 2x
+  const cw = 540, ch = 675, bike = S.veh === 'bike', pun = S.st.slap + S.st.ram + S.st.photo;
+  titleScene(0, cw, 290, 0.64, cw / 2, cw, ch);
+  T('Road Rage', cw / 2, 54, 76, '#a8203f', 'center', '800', '#fff3d6');
+  teluguWord(cw / 2, 112, 36);
+  card(24, 290, 492, 312, 30, CREAM, 16);
+  const vw = bike ? 16 : 34, vh = bike ? 40 : 62, vsc = bike ? 2.3 : 1.55;
+  ctx.save(); ctx.translate(90, 358); softShadow(vw, vh, -0.14, vsc); ctx.rotate(-0.14); ctx.scale(vsc, vsc); drawSpriteLive({ type: bike ? 'pbike' : 'pcar', w: vw, h: vh, dv: 1 }, false); ctx.restore();
+  const sc = fmtN(S.score);
+  T('Score', 320, 318, 24, SUBINK, 'center'); T(sc, 320, 369, fitW(sc, 100, 350, '800'), LIP, 'center', '800');
+  card(40, 420, 460, 94, 20, '#fff1d0', 0);
+  const lines = wrap2('\u201C' + verdict() + '\u201D', 32, 436), vfs = Math.min(...lines.map(l => fitW(l, 32, 436, '800')));
+  lines.forEach((l, i) => T(l, cw / 2, 467 + (i - (lines.length - 1) / 2) * 36, vfs, INK, 'center', '800'));
+  T('Offenders punished: ' + pun, cw / 2, 537, 30, INK, 'center', '800');
+  T('Slap ' + S.st.slap + '   \u2022   Ram ' + S.st.ram + '   \u2022   Photo ' + S.st.photo, cw / 2, 566, 22, SUBINK, 'center');
+  const extra = [];
+  if (S.st.bestCombo > 1) extra.push('Best combo x' + Math.min(4, 1 + 0.5 * (S.st.bestCombo - 1)).toFixed(1));
+  if (S.spdLo > 0) extra.push('Speed: ' + SPD[S.spdLo][0]);
+  if (extra.length) T(extra.join('   \u2022   '), cw / 2, 589, 20, LIP, 'center', '800');
+  if (S.newBest) { card(342, 270, 182, 42, 21, MARI, 8); T('New record!', 433, 291, 26, INK, 'center', '800'); }
+  ctx.fillStyle = INK; ctx.fillRect(0, 612, cw, ch - 612);
+  T('Can you beat me?', cw / 2, 631, 29, '#ffd35c', 'center', '800'); T('dsravitheja.github.io/roadrage', cw / 2, 658, 24, '#fff', 'center');
+}
+function makeCard() { // synchronous, so it also works from inside a tap if the timer has not run yet
+  try {
+    const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+    ctx.save(); try { bakeTo(c, 540, 675, 0, 0, 2, paintCard); } finally { ctx.restore(); }
+    const b = atob(c.toDataURL('image/png').split(',')[1]), a = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+    c.width = c.height = 0;
+    shareFile = new File([a], 'road-rage-score.png', { type: 'image/png' });
+  } catch (e) { shareFile = null; }
+  return shareFile;
+}
+function say(text) { shareMsg = text; shareMsgT = 2.8; }
+function saveCard(file, text) { // no share sheet: download the picture and copy the words
+  let saved = false;
+  if (file) try { const u = URL.createObjectURL(file), a = document.createElement('a'); a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); saved = true; } catch (e) { }
+  const done = copied => say(saved ? (copied ? 'Scorecard saved, text copied' : 'Scorecard saved') : (copied ? 'Score text copied' : 'Could not share. Try a screenshot!'));
+  try { navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); } catch (e) { done(false); }
+}
+function doShare() { // must be called straight from a tap, click or key press: iOS refuses share() otherwise
+  if (mode !== 'over' || sharing) return;
+  const file = shareFile || makeCard(), brag = 'I scored ' + fmtN(S.score) + ' in Road Rage: Hyderabad. Can you beat me?', text = brag + ' ' + GAME_URL;
+  if (!navigator.share) { saveCard(file, text); return; }
+  const run = cardRun, fail = err => { sharing = false; if (!(err && err.name === 'AbortError') && run === cardRun) saveCard(file, text); };
+  try {
+    let files = false; try { files = !!(file && navigator.canShare && navigator.canShare({ files: [file] })); } catch (e) { }
+    sharing = true;
+    navigator.share(files ? { files: [file], text } : { title: 'Road Rage: Hyderabad', text: brag, url: GAME_URL }).then(() => { sharing = false; }, fail);
+  } catch (e) { fail(e); }
 }
 
 /* ------------------------------------------------------------------ scenery */
@@ -1641,25 +1719,25 @@ function drawHUD(t) {
 }
 
 /* ------------------------------------------------------------------ screens */
-const BTN = { card0: { x: 0, y: 0, w: 1, h: 1 }, card1: { x: 0, y: 0, w: 1, h: 1 }, start: { x: 0, y: 0, w: 1, h: 1 }, again: { x: 0, y: 0, w: 1, h: 1 }, change: { x: 0, y: 0, w: 1, h: 1 }, install: { x: 0, y: 0, w: 1, h: 1 }, ihx: { x: 0, y: 0, w: 1, h: 1 } };
+const BTN = { share: { x: 0, y: 0, w: 1, h: 1 }, speed: { x: 0, y: 0, w: 1, h: 1 }, card0: { x: 0, y: 0, w: 1, h: 1 }, card1: { x: 0, y: 0, w: 1, h: 1 }, start: { x: 0, y: 0, w: 1, h: 1 }, again: { x: 0, y: 0, w: 1, h: 1 }, change: { x: 0, y: 0, w: 1, h: 1 }, install: { x: 0, y: 0, w: 1, h: 1 }, ihx: { x: 0, y: 0, w: 1, h: 1 } };
 let LAY = null; // title / game over layout for the current orientation, in canvas layout units
 function sizeBtns() {
   let L;
   if (POR) {
     const f = clamp((H - 860) / 438, 0, 1), mx = (a, b) => a + (b - a) * f; // short phones get a tighter title layout
-    const sw = W - 74, sh = Math.round(mx(84, 98)), sy = H - Math.round(mx(30, 38)) - sh, ch = Math.round(mx(176, 204)), cw = (sw - 14) / 2, cy = sy - 14 - ch, oh = 760, oy = Math.max(30, Math.round((H - oh) / 2));
+    const sw = W - 74, sh = Math.round(mx(84, 98)), sy = H - Math.round(mx(30, 38)) - sh, ch = Math.round(mx(176, 204)), cw = (sw - 14) / 2, vh = 78, vy = sy - 14 - vh, cy = vy - 14 - ch, oh = 840, oy = Math.max(30, Math.round((H - oh) / 2));
     let ss = W / 390 * mx(0.8, 1); const lg = { fs: mx(88, 102), y: mx(100, 112), tfs: mx(36, 42), ty: mx(70, 82) };
     const hz = clamp(Math.round(Math.max(H * 0.47, lg.y + lg.ty + lg.tfs * 0.7 + 62 + 224 * ss)), 300, cy - 150);
     ss = Math.min(ss, (hz - lg.y - lg.ty - lg.tfs * 0.7 - 58) / 224); // keep the gateway clear of the goal line
-    L = { por: true, hz, ss, lg, cards: [{ x: 37, y: cy, w: cw, h: ch }, { x: 37 + cw + 14, y: cy, w: cw, h: ch }], start: { x: 37, y: sy, w: sw, h: sh },
+    L = { por: true, hz, ss, lg, cards: [{ x: 37, y: cy, w: cw, h: ch }, { x: 37 + cw + 14, y: cy, w: cw, h: ch }], start: { x: 37, y: sy, w: sw, h: sh }, speed: { x: 37, y: vy, w: sw, h: vh },
       inst: { x: W - 14 - 210, y: 10, w: 210, h: 46 }, ios: { x: (W - 420) / 2, y: 10, w: 420, h: 40 }, over: { x: 30, y: oy, w: 540, h: oh },
-      again: { x: 56, y: oy + oh - 124, w: 228, h: 84 }, change: { x: 316, y: oy + oh - 124, w: 228, h: 84 } };
+      again: { x: 56, y: oy + oh - 206, w: 488, h: 84 }, share: { x: 56, y: oy + oh - 102, w: 234, h: 78 }, change: { x: 310, y: oy + oh - 102, w: 234, h: 78 } };
   } else {
-    L = { por: false, hz: 392, cards: [{ x: 36, y: 214, w: 204, h: 158 }, { x: 252, y: 214, w: 204, h: 158 }], start: { x: 36, y: 384, w: 420, h: 64 },
+    L = { por: false, hz: 392, cards: [{ x: 36, y: 214, w: 204, h: 158 }, { x: 252, y: 214, w: 204, h: 158 }], start: { x: 36, y: 384, w: 420, h: 64 }, speed: { x: 516, y: 76, w: 408, h: 76 },
       inst: { x: 744, y: 14, w: 200, h: 46 }, ios: { x: 520, y: 14, w: 420, h: 36 }, over: { x: 200, y: 36, w: 560, h: 528 },
-      again: { x: 225, y: 468, w: 250, h: 62 }, change: { x: 485, y: 468, w: 250, h: 62 } };
+      again: { x: 225, y: 478, w: 220, h: 74 }, share: { x: 465, y: 478, w: 126, h: 74 }, change: { x: 611, y: 478, w: 124, h: 74 } };
   }
-  LAY = L; Object.assign(BTN.card0, L.cards[0]); Object.assign(BTN.card1, L.cards[1]); Object.assign(BTN.start, L.start); Object.assign(BTN.again, L.again); Object.assign(BTN.change, L.change);
+  LAY = L; Object.assign(BTN.card0, L.cards[0]); Object.assign(BTN.card1, L.cards[1]); Object.assign(BTN.start, L.start); Object.assign(BTN.again, L.again); Object.assign(BTN.change, L.change); Object.assign(BTN.share, L.share); Object.assign(BTN.speed, L.speed);
   Object.assign(BTN.install, L.inst); Object.assign(BTN.ihx, { x: L.ios.x + L.ios.w - 52, y: L.ios.y - 4, w: 52, h: L.ios.h + 8 });
 }
 function drawInstallUI() {
@@ -1672,6 +1750,21 @@ function drawInstallUI() {
       ctx.strokeStyle = SUBINK; ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.beginPath(); const cx = b.w - 28, cy = b.h / 2; ctx.moveTo(cx - 6, cy - 6); ctx.lineTo(cx + 6, cy + 6); ctx.moveTo(cx + 6, cy - 6); ctx.lineTo(cx - 6, cy + 6); ctx.stroke(); ctx.lineCap = 'butt';
     });
   }
+}
+const SPD_LABEL = 84; // width of the word "Speed" at the left of the control
+function pauseBox() { const cy = POR ? RB / 2 : H / 2, w = 400, h = 334; return { x: W / 2 - w / 2, y: cy - h / 2, w, h }; }
+function pauseSpeed() { const p = pauseBox(); return { x: p.x + 14, y: p.y + 236, w: p.w - 28, h: 80 }; }
+function speedTap(b, x, y) { // true when the tap landed on the control (whether or not it changed anything)
+  if (!inRect(b, x, y, 0)) return false;
+  const i = Math.floor((x - b.x - SPD_LABEL) / ((b.w - SPD_LABEL - 6) / 3)); if (i >= 0) setSpeed(Math.min(2, i));
+  return true;
+}
+function drawSpeed(key, b) {
+  hudBox(key, b.x, b.y, b.w, b.h, spd + '|' + b.w, () => {
+    card(0, 0, b.w, b.h, 24, CREAM, 10); T('Speed', SPD_LABEL / 2 + 3, b.h / 2, 23, INK, 'center', '800');
+    const sw = (b.w - SPD_LABEL - 6) / 3;
+    SPD.forEach((v, i) => { const x = SPD_LABEL + i * sw; ctx.fillStyle = i === spd ? CORAL : BTNC; rr(x + 3, 7, sw - 6, b.h - 14, 18); ctx.fill(); T(v[0], x + sw / 2, b.h / 2, fitW(v[0], 22, sw - 16, '800'), i === spd ? '#2b1020' : INK, 'center', '800'); });
+  });
 }
 const TCARDS = [['bike', 'Bike', 'Quick, 3 dents', [0.95, 0.95, 0.3]], ['car', 'Car', 'Tough, 6 dents', [0.65, 0.45, 0.7]]];
 function drawCard(i, on) {
@@ -1687,9 +1780,9 @@ function drawCard(i, on) {
 // The city name in Telugu, drawn as a fixed outline (already shaped), so no device can join the letters wrongly.
 const TELUGU_HYD = { w: 5344, p: new Path2D('M4 -811L214 -811Q283 -811 324 -788Q364 -765 381 -729Q399 -693 399 -655Q399 -581 349 -541Q299 -501 218 -501L112 -501Q108 -510 104 -522Q100 -534 100 -550Q100 -578 113 -590Q126 -602 147 -602L207 -602Q237 -602 251 -617Q265 -632 265 -652Q265 -677 250 -691Q234 -705 200 -705L-33 -705Q-38 -714 -43 -727Q-47 -740 -47 -757Q-47 -787 -32 -799Q-18 -811 4 -811ZM155 -181Q155 -144 177 -123Q198 -102 233 -102Q267 -102 289 -123Q310 -144 310 -181Q310 -219 289 -240Q267 -262 233 -262Q198 -262 177 -240Q155 -219 155 -181ZM990 -298Q990 -270 1007 -256Q1024 -241 1045 -241Q1067 -241 1084 -255Q1101 -270 1101 -298Q1101 -326 1084 -340Q1067 -354 1045 -354Q1024 -354 1007 -340Q990 -326 990 -298ZM947 -498L615 -498L532 -602L951 -602Q1039 -602 1100 -567Q1161 -531 1192 -470Q1224 -409 1224 -333Q1224 -236 1174 -187Q1123 -138 1044 -138Q994 -138 955 -157Q916 -177 893 -213Q871 -248 871 -296Q871 -339 890 -372Q909 -405 941 -423Q974 -441 1014 -441Q1044 -441 1065 -432Q1087 -422 1101 -410L1100 -400Q1085 -448 1047 -473Q1009 -498 947 -498ZM790 -253Q790 -167 760 -109Q729 -51 674 -21Q620 8 548 8Q474 8 428 -24Q382 -57 361 -104L419 -125Q409 -90 384 -59Q359 -29 320 -10Q281 8 228 8Q166 8 121 -17Q76 -42 51 -85Q27 -127 27 -181Q27 -235 51 -278Q76 -321 122 -346Q169 -371 233 -371Q322 -371 373 -325Q424 -280 439 -204Q449 -156 476 -131Q503 -107 542 -107Q588 -107 619 -142Q650 -178 650 -253Q650 -329 625 -382Q600 -434 557 -464Q514 -495 458 -502Q457 -508 456 -517Q454 -526 454 -531Q454 -564 474 -583Q493 -602 532 -602Q572 -602 617 -580Q662 -557 701 -513Q741 -469 766 -404Q790 -339 790 -253ZM199 372L262 288L641 288L661 372L199 372ZM516 372L516 288L762 288Q772 305 772 328Q772 372 724 372L516 372ZM349 228Q349 254 338 278Q327 302 305 320L286 352L199 372Q128 372 87 332Q47 292 47 233Q47 194 66 163Q85 132 120 114Q154 96 199 96Q265 96 307 133Q349 169 349 228ZM200 180Q177 180 162 194Q148 208 148 234Q148 260 162 274Q177 288 200 288Q222 288 237 274Q252 260 252 234Q252 208 237 194Q222 180 200 180ZM1674 -492Q1630 -492 1588 -475Q1546 -457 1512 -424Q1478 -390 1458 -342Q1438 -294 1438 -234Q1438 -171 1463 -139Q1488 -107 1529 -107Q1565 -107 1586 -129Q1608 -151 1608 -187L1711 -187Q1711 -127 1686 -83Q1661 -39 1617 -15Q1573 8 1518 8Q1418 8 1358 -56Q1298 -119 1298 -236Q1298 -313 1325 -379Q1352 -445 1402 -494Q1452 -543 1522 -571Q1591 -598 1674 -598Q1751 -598 1820 -571Q1888 -543 1939 -494Q1991 -445 2021 -379Q2051 -313 2051 -236Q2051 -119 1990 -56Q1930 8 1830 8Q1776 8 1732 -15Q1688 -39 1662 -83Q1637 -127 1637 -187L1741 -187Q1741 -151 1762 -129Q1784 -107 1819 -107Q1861 -107 1885 -139Q1910 -171 1910 -234Q1910 -294 1890 -342Q1870 -390 1836 -424Q1803 -457 1760 -475Q1718 -492 1674 -492ZM1741 -114L1608 -114L1608 -231Q1619 -238 1636 -244Q1653 -250 1674 -250Q1695 -250 1712 -244Q1730 -238 1741 -231L1741 -114ZM1515 -731Q1540 -731 1562 -717Q1584 -702 1610 -674Q1636 -645 1671 -604Q1681 -622 1702 -647Q1723 -672 1750 -702Q1777 -731 1807 -763Q1837 -796 1866 -827L1891 -856Q1932 -855 1956 -837Q1981 -819 1981 -788Q1981 -768 1969 -750Q1958 -733 1935 -710Q1879 -653 1838 -614Q1796 -576 1765 -553Q1735 -530 1713 -520Q1690 -510 1672 -510Q1649 -510 1619 -523Q1589 -536 1546 -568Q1502 -600 1441 -654Q1443 -683 1462 -707Q1482 -731 1515 -731ZM2749 -297Q2749 -213 2713 -144Q2678 -75 2610 -33Q2542 8 2443 8Q2347 8 2278 -33Q2210 -75 2174 -144Q2137 -213 2137 -297Q2137 -381 2174 -446Q2210 -512 2279 -549Q2348 -587 2443 -587Q2541 -587 2609 -550Q2677 -513 2713 -447Q2749 -382 2749 -297ZM2608 -297Q2608 -358 2586 -402Q2564 -447 2527 -471Q2490 -495 2443 -495Q2396 -495 2358 -471Q2321 -446 2299 -402Q2278 -357 2278 -297Q2278 -234 2299 -191Q2321 -147 2358 -124Q2396 -102 2443 -102Q2517 -102 2562 -152Q2608 -203 2608 -297ZM2781 -602L2781 -498L2099 -498Q2095 -509 2093 -519Q2091 -530 2091 -540Q2091 -568 2105 -585Q2119 -602 2156 -602L2781 -602ZM2953 -298Q2953 -270 2969 -256Q2986 -241 3008 -241Q3030 -241 3047 -255Q3064 -270 3064 -298Q3064 -326 3047 -340Q3030 -354 3008 -354Q2986 -354 2969 -340Q2953 -326 2953 -298ZM2909 -498L2600 -498L2489 -602L2914 -602Q3002 -602 3063 -567Q3123 -531 3155 -470Q3187 -409 3187 -333Q3187 -236 3136 -187Q3086 -138 3007 -138Q2957 -138 2918 -157Q2879 -177 2856 -213Q2834 -248 2834 -296Q2834 -339 2852 -372Q2871 -405 2904 -423Q2936 -441 2977 -441Q3006 -441 3028 -432Q3049 -422 3063 -410L3063 -400Q3047 -448 3010 -473Q2972 -498 2909 -498ZM3805 8Q3741 8 3695 -18Q3649 -45 3624 -90Q3600 -134 3600 -189L3708 -189Q3708 -151 3734 -129Q3759 -107 3795 -107Q3845 -107 3873 -147Q3901 -187 3901 -260Q3901 -336 3875 -389Q3850 -442 3810 -472Q3771 -502 3728 -509Q3727 -514 3727 -519Q3726 -525 3726 -530Q3726 -562 3745 -582Q3763 -602 3800 -602Q3839 -585 3882 -560Q3924 -535 3960 -496Q3997 -458 4019 -400Q4042 -342 4042 -259Q4042 -174 4012 -114Q3983 -55 3929 -23Q3876 8 3805 8ZM3708 -114L3576 -114L3576 -231Q3587 -238 3604 -244Q3621 -250 3642 -250Q3663 -250 3680 -244Q3698 -238 3708 -231L3708 -114ZM3576 -189L3685 -189Q3685 -135 3659 -90Q3634 -45 3587 -19Q3540 8 3474 8Q3411 8 3363 -15Q3314 -38 3288 -78Q3261 -118 3261 -170Q3261 -224 3289 -263Q3317 -303 3371 -331L3438 -366Q3472 -383 3489 -403Q3505 -423 3505 -447Q3505 -470 3490 -485Q3476 -500 3450 -500Q3421 -500 3407 -484Q3392 -468 3392 -444Q3392 -432 3396 -421Q3399 -410 3404 -402Q3395 -392 3378 -384Q3361 -375 3341 -375Q3307 -375 3285 -398Q3262 -421 3262 -461Q3262 -506 3288 -538Q3314 -569 3356 -586Q3398 -602 3446 -602Q3497 -602 3539 -583Q3581 -564 3607 -529Q3633 -493 3633 -445Q3633 -390 3605 -350Q3577 -310 3529 -285L3464 -250Q3433 -234 3417 -216Q3401 -199 3401 -173Q3401 -143 3425 -124Q3448 -106 3486 -106Q3526 -106 3551 -128Q3576 -150 3576 -189ZM4246 -298Q4246 -270 4263 -256Q4280 -241 4302 -241Q4324 -241 4341 -255Q4358 -270 4358 -298Q4358 -326 4341 -340Q4324 -354 4302 -354Q4280 -354 4263 -340Q4246 -326 4246 -298ZM4203 -498L3866 -498L3800 -602L4208 -602Q4296 -602 4357 -567Q4417 -531 4449 -470Q4481 -409 4481 -333Q4481 -236 4430 -187Q4380 -138 4301 -138Q4251 -138 4212 -157Q4173 -177 4150 -213Q4128 -248 4128 -296Q4128 -339 4146 -372Q4165 -405 4198 -423Q4230 -441 4271 -441Q4300 -441 4322 -432Q4343 -422 4357 -410L4357 -400Q4341 -448 4304 -473Q4266 -498 4203 -498ZM4931 -602L4863 -532Q4821 -532 4783 -543Q4744 -555 4721 -580Q4697 -604 4697 -644Q4697 -702 4740 -730Q4783 -758 4852 -759L4948 -786L5054 -786Q5058 -777 5062 -765Q5066 -752 5066 -736Q5066 -709 5053 -697Q5040 -685 5018 -685L4882 -685Q4858 -685 4844 -674Q4830 -663 4830 -643Q4830 -624 4844 -613Q4859 -602 4886 -602L4931 -602ZM4855 -721Q4841 -721 4822 -728Q4804 -736 4792 -738Q4736 -744 4711 -777Q4687 -809 4687 -845Q4687 -889 4709 -916Q4731 -943 4768 -956Q4805 -970 4851 -970L5192 -970Q5197 -961 5201 -949Q5205 -937 5205 -921Q5205 -894 5191 -881Q5178 -869 5156 -869L4875 -869Q4853 -869 4836 -860Q4820 -850 4820 -828Q4820 -806 4836 -796Q4851 -786 4875 -786L5000 -786L4976 -721L4855 -721ZM4931 -492Q4887 -492 4845 -475Q4803 -457 4769 -424Q4735 -390 4715 -342Q4695 -294 4695 -234Q4695 -171 4720 -139Q4745 -107 4786 -107Q4822 -107 4843 -129Q4865 -151 4865 -187L4968 -187Q4968 -127 4943 -83Q4918 -39 4874 -15Q4830 8 4775 8Q4675 8 4615 -56Q4555 -119 4555 -236Q4555 -313 4582 -379Q4609 -446 4659 -496Q4709 -546 4779 -574Q4848 -602 4931 -602Q5008 -602 5077 -574Q5145 -546 5196 -496Q5248 -446 5278 -379Q5308 -313 5308 -236Q5308 -119 5247 -56Q5187 8 5087 8Q5033 8 4989 -15Q4945 -39 4919 -83Q4894 -127 4894 -187L4998 -187Q4998 -151 5019 -129Q5041 -107 5076 -107Q5118 -107 5142 -139Q5167 -171 5167 -234Q5167 -294 5147 -342Q5127 -390 5093 -424Q5060 -457 5017 -475Q4975 -492 4931 -492ZM4998 -114L4865 -114L4865 -231Q4876 -238 4893 -244Q4910 -250 4931 -250Q4952 -250 4969 -244Q4987 -238 4998 -231L4998 -114Z') };
 function teluguWord(cx, cy, size) { const k = size / 1000; ctx.save(); ctx.translate(cx - TELUGU_HYD.w / 2 * k, cy + 0.3 * size); ctx.scale(k, k); ctx.fillStyle = '#5a2348'; ctx.fill(TELUGU_HYD.p); ctx.restore(); }
-function titleScene(x0, w, hz, s, cx) { // the approved title art: sunset sky, sun disc, skyline, simplified Charminar, road
+function titleScene(x0, w, hz, s, cx, sw = W, sh = H) { // the approved title art: sunset sky, sun disc, skyline, simplified Charminar, road
   const x1 = x0 + w, g = ctx.createLinearGradient(0, 0, 0, hz / 0.474); g.addColorStop(0, '#ffb347'); g.addColorStop(1, '#ffdf9e');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, hz); ctx.fillStyle = SANDC; ctx.fillRect(0, hz, W, H - hz);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, sw, hz); ctx.fillStyle = SANDC; ctx.fillRect(0, hz, sw, sh - hz);
   ctx.fillStyle = 'rgba(255,241,201,.75)'; ctx.beginPath(); ctx.arc(cx, hz - 150 * s, 104 * s, 0, 7); ctx.fill();
   const bl = [[-6, 52, 120], [50, 38, 170], [300, 44, 150], [348, 50, 205]];
   bl.forEach(([x, w2, h], i) => {
@@ -1707,9 +1800,9 @@ function titleScene(x0, w, hz, s, cx) { // the approved title art: sunset sky, s
   ctx.beginPath(); ctx.moveTo(163, y); ctx.lineTo(163, y - 52); ctx.quadraticCurveTo(163, y - 82, 195, y - 98); ctx.quadraticCurveTo(227, y - 82, 227, y - 52); ctx.lineTo(227, y); ctx.closePath(); ctx.fill();
   for (let k = 0; k < 5; k++) { ctx.beginPath(); ctx.moveTo(152 + k * 18, y - 108); ctx.lineTo(152 + k * 18, y - 113); ctx.quadraticCurveTo(158.5 + k * 18, y - 121, 165 + k * 18, y - 113); ctx.lineTo(165 + k * 18, y - 108); ctx.closePath(); ctx.fill(); }
   ctx.restore();
-  ctx.save(); ctx.translate(cx, hz); ctx.scale(s, s); const ye = (H - hz) / s + 10, xe = 65 + ye * 185 / 480;
+  ctx.save(); ctx.translate(cx, hz); ctx.scale(s, s); const ye = (sh - hz) / s + 10, xe = 65 + ye * 185 / 480;
   ctx.beginPath(); ctx.moveTo(-65, 0); ctx.lineTo(65, 0); ctx.lineTo(xe, ye); ctx.lineTo(-xe, ye); ctx.closePath(); ctx.fillStyle = SLATE; ctx.fill(); ctx.strokeStyle = '#fbf3e4'; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.stroke();
-  ctx.fillStyle = '#f4eee2'; for (const [a, b, w1, w2] of [[12, 36, 2, 3], [52, 86, 3, 5], [106, 156, 5, 7]]) { if (a * s > H - hz) break; ctx.beginPath(); ctx.moveTo(-w1, a); ctx.lineTo(w1, a); ctx.lineTo(w2, b); ctx.lineTo(-w2, b); ctx.closePath(); ctx.fill(); }
+  ctx.fillStyle = '#f4eee2'; for (const [a, b, w1, w2] of [[12, 36, 2, 3], [52, 86, 3, 5], [106, 156, 5, 7]]) { if (a * s > sh - hz) break; ctx.beginPath(); ctx.moveTo(-w1, a); ctx.lineTo(w1, a); ctx.lineTo(w2, b); ctx.lineTo(-w2, b); ctx.closePath(); ctx.fill(); }
   ctx.restore();
 }
 function drawBtn(b, label, size, fill, lip, ink) { ctx.fillStyle = lip; rr(b.x, b.y + 6, b.w, b.h, b.h * 0.34); ctx.fill(); ctx.fillStyle = fill; rr(b.x, b.y, b.w, b.h - 0, b.h * 0.34); ctx.fill(); T(label, b.x + b.w / 2, b.y + b.h / 2 - 1, size, ink, 'center', '800'); }
@@ -1730,7 +1823,7 @@ function titleBg() {
     drawBtn(L.start, touchOn ? 'Start driving' : 'Start driving (Enter)', 30, CORAL, LIP, '#2b1020');
     card(36, 470, 420, 112, 22, CREAM, 12);
     const rows = touchOn ? [['Drag left side', 'Steer, auto-cruise'], ['Brake', 'Hold to slow down'], ['Slap / Photo', 'Tap when it lights up'], ['Horn, Pause', 'Small buttons']]
-      : [['W / Up', 'Accelerate'], ['S / Down', 'Brake'], ['A D / arrows', 'Steer'], ['Space', 'Slap'], ['E', 'Challan photo'], ['H', 'Horn'], ['P', 'Pause'], ['M', 'Mute']];
+      : [['W / Up', 'Accelerate'], ['S / Down', 'Brake'], ['A D / arrows', 'Steer'], ['Space', 'Slap'], ['E', 'Challan photo'], ['H', 'Horn'], ['P / M', 'Pause / mute'], ['V', 'Speed']];
     if (touchOn) rows.forEach((r, i) => { const cx = 56 + (i % 2) * 200, cy = 498 + Math.floor(i / 2) * 44; T(r[0], cx, cy, 17, LIP, 'left', '800'); T(r[1], cx, cy + 19, 15, SUBINK); });
     else { rows.forEach((r, i) => { const cx = 54 + (i % 2) * 200, cy = 490 + Math.floor(i / 2) * 20; T(r[0], cx, cy, 14, LIP, 'left', '800'); T(r[1], cx + 94, cy, 14, SUBINK); }); T('Keep left. Avoid innocents and red lights.', 246, 570, 14, INK, 'center'); }
   }
@@ -1766,6 +1859,8 @@ function drawTitle(t) {
     ctx.drawImage(bm.c, x - bm.w / 2, y + bob - bm.h / 2, bm.w, bm.h);
   });
   drawCard(0, sel === 'bike'); drawCard(1, sel === 'car');
+  drawSpeed('tspd', L.speed);
+  if (spdMsgT > 0) drawPillSb(pillSb('Speed: ' + SPD[spd][0], 24, INK), L.por ? W / 2 : L.speed.x + L.speed.w / 2, L.por ? L.cards[0].y - 32 : L.speed.y + L.speed.h + 26, Math.min(1, spdMsgT * 2));
   if (bestScore > 0) { // on the plain ground left of the road, just under the skyline
     const tx = 'Best ' + fmtN(bestScore), bx = L.por ? 16 : 496, by = hz + 14;
     hudBox('tbest', bx, by, 150, 40, tx, () => { card(0, 0, 150, 40, 20, CREAM, 8); T(tx, 75, 20, fitW(tx, 21, 130, '800'), INK, 'center', '800'); });
@@ -1777,7 +1872,7 @@ function drawOver() {
   const L = LAY, o = L.over, title = S.reason === 'time' ? "Time's up!" : S.reason === 'chai' ? 'BP maxed out!' : 'Vehicle wrecked!', pun = S.st.slap + S.st.ram + S.st.photo;
   const rows = [['Offenders punished', pun + '   (slap ' + S.st.slap + ', ram ' + S.st.ram + ', photo ' + S.st.photo + ')'], ['Offenders escaped', String(S.st.escaped)], ['Best combo', S.st.bestCombo > 1 ? 'x' + Math.min(4, 1 + 0.5 * (S.st.bestCombo - 1)).toFixed(1) + '  (' + S.st.bestCombo + ' in a row)' : 'none'], ['Innocents hit', String(S.st.hits)], ['Hit by offenders', String(S.st.hitBy)], ['Ram bonuses', '+' + S.st.bonus], ['Distance', Math.round(P.wy / 10) + ' m']];
   const vs = '\u201C' + verdict() + '\u201D', por = L.por;
-  hudBox('over', o.x, o.y, o.w, o.h, S.reason + S.score + '|' + S.st.bestCombo + '|' + Math.round(P.wy / 10) + '|' + por + '|' + S.newBest + bestScore, () => {
+  hudBox('over', o.x, o.y, o.w, o.h, S.reason + S.score + '|' + S.st.bestCombo + '|' + Math.round(P.wy / 10) + '|' + por + '|' + S.newBest + bestScore + '|' + touchOn, () => {
     card(0, 0, o.w, o.h, 36, CREAM, 24);
     T(title, o.w / 2, por ? 78 : 58, por ? 56 : 46, INK, 'center', '800');
     T('Final score', o.w / 2, por ? 140 : 108, por ? 21 : 17, SUBINK, 'center'); T(fmtN(S.score), o.w / 2, por ? 198 : 154, por ? 78 : 60, LIP, 'center', '800');
@@ -1788,20 +1883,23 @@ function drawOver() {
     const y0 = por ? 262 : 196, gap = por ? 40 : 26, fs = por ? 21 : 17;
     rows.forEach((r, i) => { T(r[0], 36, y0 + i * gap, fs, SUBINK); T(r[1], o.w - 36, y0 + i * gap, fs, INK, 'right', '800'); });
     const vy = y0 + rows.length * gap + (por ? 14 : 4), vh = por ? 72 : 52; card(30, vy, o.w - 60, vh, 18, '#fff1d0', 0); T(vs, o.w / 2, vy + vh / 2, fitW(vs, por ? 24 : 21, o.w - 90), INK, 'center', '800');
-    drawBtn({ x: L.again.x - o.x, y: L.again.y - o.y, w: L.again.w, h: L.again.h }, 'Ride again', por ? 32 : 26, CORAL, LIP, '#2b1020');
-    drawBtn({ x: L.change.x - o.x, y: L.change.y - o.y, w: L.change.w, h: L.change.h }, 'Change ride', por ? 32 : 26, BTNC, '#cdbf9f', INK);
+    drawBtn({ x: L.again.x - o.x, y: L.again.y - o.y, w: L.again.w, h: L.again.h }, 'Ride again', por ? 34 : 27, CORAL, LIP, '#2b1020');
+    drawBtn({ x: L.share.x - o.x, y: L.share.y - o.y, w: L.share.w, h: L.share.h }, 'Share', por ? 30 : 23, MARI, '#c47c1e', '#2b1020');
+    drawBtn({ x: L.change.x - o.x, y: L.change.y - o.y, w: L.change.w, h: L.change.h }, 'Change ride', fitW('Change ride', por ? 30 : 23, L.change.w - 14, '800'), BTNC, '#cdbf9f', INK);
   }, 30);
-  if (!touchOn) { const pb = pillSb('Enter: ride again   \u2022   C: change ride', 17, INK); drawPillSb(pb, W / 2, o.y + o.h + 24, 0.95); }
+  if (!touchOn) { const pb = pillSb('Enter: ride again   \u2022   S: share   \u2022   C: change ride', 17, INK); drawPillSb(pb, W / 2, o.y + o.h + 20, 0.95); }
+  if (shareMsgT > 0) drawPillSb(pillSb(shareMsg, por ? 24 : 18, INK), W / 2, Math.max(20, o.y - 16), Math.min(1, shareMsgT * 2));
 }
 function drawPaused() {
   ctx.fillStyle = 'rgba(43,37,64,.55)'; ctx.fillRect(0, 0, W, H);
-  const cy = POR ? RB / 2 : H / 2, cw = 400, ch = 262, pun = S.st.slap + S.st.ram + S.st.photo;
-  hudBox('pause', W / 2 - cw / 2, cy - ch / 2, cw, ch, touchOn + '|' + pun + '|' + S.st.escaped + '|' + S.st.slap + S.st.ram + S.st.photo + '|' + Math.floor(S.score), () => {
+  const b = pauseBox(), cw = b.w, ch = b.h, pun = S.st.slap + S.st.ram + S.st.photo;
+  hudBox('pause', b.x, b.y, cw, ch, touchOn + '|' + pun + '|' + S.st.escaped + '|' + S.st.slap + S.st.ram + S.st.photo + '|' + Math.floor(S.score), () => {
     card(0, 0, cw, ch, 32, CREAM, 24); T('Paused', cw / 2, 52, 58, INK, 'center', '800');
     T(touchOn ? 'Tap anywhere to resume' : 'Press P to resume  \u2022  M to mute', cw / 2, 108, 21, SUBINK, 'center');
     T('Punished ' + pun + '   Escaped ' + S.st.escaped, cw / 2, 158, 23, INK, 'center', '800');
     T('slap ' + S.st.slap + '  ram ' + S.st.ram + '  photo ' + S.st.photo + '   score ' + fmtN(S.score), cw / 2, 198, 18, SUBINK, 'center');
   }, 30);
+  drawSpeed('pspd', pauseSpeed());
 }
 let bdKey = '';
 function backdrop() { // carries the title sky past the canvas edges on wide screens; plain sand elsewhere
@@ -1846,16 +1944,19 @@ function onKey(c) {
     if (c === 'ArrowLeft' || c === 'KeyA' || c === 'Digit1') sel = 'bike';
     else if (c === 'ArrowRight' || c === 'KeyD' || c === 'Digit2') sel = 'car';
     else if (c === 'Enter' || c === 'Space') newGame(sel);
+    else if (c === 'KeyV') cycleSpeed();
     else if (c === 'KeyM') muted = !muted;
   } else if (mode === 'play') {
     if (c === 'Space') doSlap(); else if (c === 'KeyE') doPhoto();
     else if (c === 'KeyH') doHorn();
+    else if (c === 'KeyV') cycleSpeed();
     else if (c === 'KeyP' || c === 'Escape') mode = 'paused';
     else if (c === 'KeyM') muted = !muted;
   } else if (mode === 'paused') {
-    if (c === 'KeyP' || c === 'Escape') mode = 'play'; else if (c === 'KeyM') muted = !muted;
+    if (c === 'KeyP' || c === 'Escape') mode = 'play'; else if (c === 'KeyV') cycleSpeed(); else if (c === 'KeyM') muted = !muted;
   } else if (mode === 'over') {
-    if (c === 'Enter' || c === 'KeyR') newGame(S.veh); else if (c === 'KeyC') { mode = 'title'; sel = S.veh; }
+    if (c === 'KeyS') { if (performance.now() - overAt > 700) doShare(); } // S is also brake: a late brake tap must not share
+    else if (c === 'Enter' || c === 'KeyR') newGame(S.veh); else if (c === 'KeyC') { mode = 'title'; sel = S.veh; }
   }
 }
 addEventListener('keydown', ev => {
@@ -1879,10 +1980,12 @@ function menuClick(x, y, fromTouch) {
   if (mode === 'title') {
     if (showInstall() && hit(BTN.install, x, y)) { if (fromTouch) installArm = true; else doInstall(); }
     else if (showIosHint() && hit(BTN.ihx, x, y)) dismissIosHint();
+    else if (speedTap(BTN.speed, x, y)) return;
     else if (hit(BTN.card0, x, y)) sel = 'bike'; else if (hit(BTN.card1, x, y)) sel = 'car'; else if (hit(BTN.start, x, y)) newGame(sel);
   } else if (mode === 'over') {
-    if (hit(BTN.again, x, y)) newGame(S.veh); else if (hit(BTN.change, x, y)) { mode = 'title'; sel = S.veh; }
-  } else if (mode === 'paused') mode = 'play';
+    if (hit(BTN.share, x, y)) { if (fromTouch) shareArm = true; else doShare(); }
+    else if (hit(BTN.again, x, y)) newGame(S.veh); else if (hit(BTN.change, x, y)) { mode = 'title'; sel = S.veh; }
+  } else if (mode === 'paused') { if (!speedTap(pauseSpeed(), x, y)) mode = 'play'; }
 }
 
 /* ------------------------------------------------------------------ touch controls (Pointer Events, multi-touch) */
@@ -1954,8 +2057,7 @@ addEventListener('pointerdown', ev => {
     else if (UI.horn.w ? inRect(UI.horn, x, y, 8) : inCircle(UI.horn, x, y, 8)) { TS.hid = ev.pointerId; doHorn(); }
     else if (inRect(UI.brake, x, y, 6)) { TS.bid = ev.pointerId; TS.brake = true; }
     else if (TS.sid == null && (UI.pad ? inRect(UI.pad, x, y, 0) : x < SA.l + (innerWidth - SA.l - SA.r) / 2)) { TS.sid = ev.pointerId; TS.sx0 = TS.sx = x; TS.sy0 = TS.sy = y; TS.steer = 0; }
-  } else if (mode === 'paused') mode = 'play';
-  else { const r = cv.getBoundingClientRect(); menuClick((x - r.left) * W / r.width, (y - r.top) * H / r.height, true); }
+  } else { const r = cv.getBoundingClientRect(); menuClick((x - r.left) * W / r.width, (y - r.top) * H / r.height, true); }
 }, { passive: false });
 addEventListener('pointermove', ev => {
   if (ev.pointerType === 'mouse' || ev.pointerId !== TS.sid) return;
@@ -1970,6 +2072,7 @@ function ptrUp(ev) {
   if (id === TS.hid) TS.hid = null;
   unlockAudio();
   if (installArm) { installArm = false; doInstall(); } // prompt() needs the pointerup activation
+  if (shareArm) { shareArm = false; if (ev.type === 'pointerup') doShare(); } // so does share()
 }
 addEventListener('pointerup', ptrUp); addEventListener('pointercancel', ptrUp);
 document.addEventListener('touchstart', () => { lastTouchT = performance.now(); if (!touchOn) { touchOn = true; fit(); } }, { passive: true });
@@ -2077,6 +2180,8 @@ function frame(ts) {
   if (portrait() && mode === 'play') { mode = 'paused'; clearTouch(); } // rotate prompt pauses the game
   if (mode !== 'play' && (TS.sid != null || TS.bid != null || TS.aid != null || TS.hid != null)) clearTouch();
   if (prevMode === 'paused' && mode === 'play' && S) { S.ping = 1.5; S.youT = 2; } prevMode = mode; // resume => re-highlight the player
+  if (spdMsgT > 0) spdMsgT -= rdt;
+  if (shareMsgT > 0) shareMsgT -= rdt;
   if (mode === 'title') titleT += dt;
   else if (mode === 'play') {
     if (hsT > 0) { hsT -= rdt; if (hsT <= 0) { hsT = 0; hsCool = 0.3; } } // hit-stop: freeze the world for a few frames (real time); input state is untouched
@@ -2098,7 +2203,7 @@ requestAnimationFrame(frame);
 
 // Debug / test hooks
 window.__game = {
-  get mode() { return mode; }, get S() { return S; }, get P() { return P; },
+  get mode() { return mode; }, get spd() { return spd; }, get btn() { return BTN; }, pauseSpeed, get sel() { return sel; }, get shareFile() { return shareFile; }, get S() { return S; }, get P() { return P; },
   start(v) { newGame(v || sel); }, setTime(s) { if (S) S.time = s; }, end(r) { endGame(r || 'time'); },
   get touch() { return touchOn; }, get dprCap() { return dprCap; }, set dprCap(v) { AD.off = true; dprCap = v; fit(); }, AD, adapt: adaptRes, get hs() { return hsT; }, set hs(v) { hsT = v; }, get hsCool() { return hsCool; }, get partCap() { return partCap(); }, get layout() { return { W, H, POR, TB, RB, PY, AH, OX, ZM, PYS, BEH, roadFrac: 420 * ZM / W }; }, get ui() { return UI; }, get ts() { return TS; }, get dpr() { return dpr; }, get ctxScale() { return [gsx, gsy]; }, get action() { return TS.act; },
   spawn(kind, dy) { return spawnOffender(kind, dy); }, veh(type, x, wy, dir, v) { const e = mkVeh(type, x, wy, dir); if (v != null) e.v = e.cruise = v; S.ents.push(e); return e; }, keys, jmap: () => jmap, step(dt) { if (mode === 'play') update(dt); }

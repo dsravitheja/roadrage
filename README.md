@@ -16,9 +16,15 @@ slap, ram or challan photo. No gore, only gussa.
 | H | HORN button | Horn |
 | P | PAUSE button | Pause |
 | M | | Mute |
+| V | Speed control on the title and pause screens | Player speed: Normal, Fast, Full josh |
+| S (game over) | Share button | Share your scorecard |
 
 Ramming pays 250 but costs a dent, a slap pays 150 and a photo 75. The last 30 seconds are rush hour: more offenders, up to 3 at once.
 Your best score is saved in the browser.
+
+**Speed** is Normal by default. Fast (x1.2) and Full josh (x1.4) raise your cruise speed, top speed and acceleration (never above 112 km/h), and rash speeders speed up to match. Scoring is the same at every level.
+
+**Share** on the game over screen makes a picture of your score on your own device. Phones open the share sheet; on most computers the picture is downloaded and the text copied.
 
 Avoid innocents, don't jump reds, keep left, and keep your BP down.
 
