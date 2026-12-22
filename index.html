@@ -253,6 +253,11 @@ let bestScore = readBest(); // best over all runs and both vehicles; 0 = none ye
 
 /* Player speed: Normal is the original game. The faster levels multiply the player's cruise, top speed and acceleration (never past PMAX), and rash speeders scale with them. */
 const SPD = [['Normal', 1], ['Fast', 1.2], ['Full josh', 1.4]], PMAX = 280;
+// The rest of the pace, per level (Normal, Fast, Full josh). Only Full josh makes the game itself quicker.
+const OFF_GAP = [[8, 5], [8, 5], [6, 4]]; // seconds between offenders, early and late in the run (+-25%); rush hour ignores this
+const OFF_TIME = [10, 10, 8]; // seconds to punish an offender
+const FLOW = [1, 1, 1.15], FLOW_EASE = 0.1; // pace of ordinary traffic going the player's way, and how fast it shifts after a level change (per second)
+const FLOW_ROOM = 150; // extra following distance per unit of flow above 1 (22 world units at 1.15)
 const SPD_EASE = 90; // world units/s^2: how quickly the player eases down after picking a slower level mid-run
 function readSpeed() { try { const i = ['0', '1', '2'].indexOf(localStorage.getItem('rr_speed')); return i > 0 ? i : 0; } catch (e) { return 0; } }
 let spd = readSpeed(), spdMsgT = 0;
@@ -301,7 +306,12 @@ function spawnNormal(dir, wy) {
     if (!laneFree(l, wy, 140)) continue;
     if (Math.abs(wy - P.wy) < 190 && Math.abs(laneX(l) - P.x) < 70) continue;
     const r = Math.random(), type = r < 0.5 ? 'car' : r < 0.68 ? 'auto' : r < 0.78 ? 'bus' : 'bike';
-    const e = mkVeh(type, laneX(l), wy, dir); S.ents.push(e); return e;
+    const e = mkVeh(type, laneX(l), wy, dir); S.ents.push(e);
+    if (dir > 0) { // ordinary same-way traffic: flow scales its cruise (see targetSpeed)
+      e.flow = FLOW[spd]; e.v *= e.flow;
+      if (e.flow > 1) e.v = Math.min(e.v, targetSpeed(e, true, true)); // never arrive too fast to stop for what is ahead
+    }
+    return e;
   }
   return null;
 }
@@ -309,7 +319,7 @@ function active(e) { return e.off && !e.off.punished && !e.off.escaped; }
 function offCap() { return S.rush ? 3 : 2; }
 function offOpen() { return S.ents.filter(e => active(e) || (e.kind === 'cutter' && e.pend) || (e.kind === 'jumper' && !e.jumpDone)).length; } // live offenders plus those already on their way
 function becomeOffender(e, label) {
-  e.off = { t: 10, label, punished: false, escaped: false, how: null };
+  const w = OFF_TIME[spd]; e.off = { t: w, max: w, label, punished: false, escaped: false, how: null };
   S.st.offenders++; sfx.alert();
 }
 function spawnOffender(kind, dy) {
@@ -388,7 +398,8 @@ function updJunctions(dt) {
 /* ------------------------------------------------------------------ driving AI */
 const DEC = 125;
 function targetSpeed(e, useRed, useLeader) {
-  let t = e.cruise;
+  let t = e.flow ? e.cruise * e.flow : e.cruise;
+  const room = e.flow ? (e.flow - 1) * FLOW_ROOM : 0; // faster traffic keeps a longer following distance
   const s = e.dir * e.wy;
   if (useLeader) {
     for (const o of S.ents) {
@@ -396,7 +407,7 @@ function targetSpeed(e, useRed, useLeader) {
       if (Math.abs(o.x - e.x) > (o.w + e.w) / 2 + 6) continue;
       const so = o.dir * o.wy; if (so <= s) continue;
       const gap = so - s - (o.h + e.h) / 2;
-      const al = gap < 6 ? o.v * 0.5 * (gap < 0 ? 0 : 1) : o.v + Math.sqrt(2 * DEC * (gap - 6));
+      const al = gap < 6 ? o.v * 0.5 * (gap < 0 ? 0 : 1) : o.v + Math.sqrt(2 * DEC * Math.max(0, gap - 6 - room));
       if (al < t) t = al;
     }
     if (e.dir > 0 && Math.abs(P.x - e.x) < (S.spec.w + e.w) / 2 + 6 && P.wy > e.wy) {
@@ -445,6 +456,7 @@ function escapeOff(e) {
 }
 function updEnt(e, dt) {
   e.age += dt; e.st += dt; e.hitT -= dt; if (e.wob > 0) e.wob -= dt;
+  if (e.flow) e.flow += clamp(FLOW[spd] - e.flow, -FLOW_EASE * dt, FLOW_EASE * dt);
   if (active(e)) { e.off.t -= dt; if (e.off.t <= 0) escapeOff(e); }
   switch (e.state) {
     case 'normal': driveNormal(e, dt); break;
@@ -870,7 +882,7 @@ function update(dt) {
       const ok = spawnOffender(kind);
       if (!ok) S.offT = 0.5;
     }
-    if (S.offT <= 0) S.offT = S.rush ? RUSH_EVERY * rnd(0.85, 1.15) : lerp(8, 5, clamp(S.t / RUN, 0, 1)) * rnd(0.75, 1.25);
+    if (S.offT <= 0) S.offT = S.rush ? RUSH_EVERY * rnd(0.85, 1.15) : lerp(OFF_GAP[spd][0], OFF_GAP[spd][1], clamp(S.t / RUN, 0, 1)) * rnd(0.75, 1.25);
   }
   for (const e of S.ents) updEnt(e, dt);
 
@@ -1504,7 +1516,7 @@ function drawEntOverlay(e, cam, t) {
   const k = 1 / tz; // sizes below are in on-screen logical px; the zoomed world scales them back up
   if (e.rx || e.kind) drawReactFx(e, y, t);
   if (active(e)) {
-    const r = Math.hypot(e.w, e.h) / 2 + 9, f = clamp(e.off.t / 10, 0, 1);
+    const r = Math.hypot(e.w, e.h) / 2 + 9, f = clamp(e.off.t / e.off.max, 0, 1);
     ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(29,26,53,.3)'; ctx.lineWidth = 8; ctx.beginPath(); ctx.arc(e.x, y, r, 0, 7); ctx.stroke();
     ctx.strokeStyle = f > 0.4 ? '#ff4b3e' : '#e0102a'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(e.x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); ctx.stroke(); ctx.lineCap = 'butt';

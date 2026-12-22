@@ -22,7 +22,7 @@ slap, ram or challan photo. No gore, only gussa.
 Ramming pays 250 but costs a dent, a slap pays 150 and a photo 75. The last 30 seconds are rush hour: more offenders, up to 3 at once.
 Your best score is saved in the browser.
 
-**Speed** is Normal by default. Fast (x1.2) and Full josh (x1.4) raise your cruise speed, top speed and acceleration (never above 112 km/h), and rash speeders speed up to match. Scoring is the same at every level.
+**Speed** is Normal by default. Fast (x1.2) and Full josh (x1.4) raise your cruise speed, top speed and acceleration (never above 112 km/h), and rash speeders speed up to match. Full josh also quickens the game itself: offenders arrive more often (every 6 s, down to 4), you have 8 s instead of 10 to punish each one, and traffic going your way is about 15% faster. Scoring is the same at every level.
 
 **Share** on the game over screen makes a picture of your score on your own device. Phones open the share sheet; on most computers the picture is downloaded and the text copied.
 
