@@ -12,10 +12,13 @@ slap, ram or challan photo. No gore, only gussa.
 | Arrows / WASD | Drag the left side / steer pad | Drive (touch auto-cruises and follows traffic) |
 | ↓ / S | BRAKE button | Brake |
 | Space | SLAP button (lights up when an offender is alongside) | Slap |
-| E | PHOTO button (lights up when one is ahead) | Challan photo |
+| E | PHOTO button (lights up when one is straight ahead) | Challan photo (a shot with no offender in frame costs 25) |
 | H | HORN button | Horn |
 | P | PAUSE button | Pause |
 | M | | Mute |
+
+Ramming pays 250 but costs a dent, a slap pays 150 and a photo 75. The last 30 seconds are rush hour: more offenders, up to 3 at once.
+Your best score is saved in the browser.
 
 Avoid innocents, don't jump reds, keep left, and keep your BP down.
 

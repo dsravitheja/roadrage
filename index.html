@@ -37,6 +37,8 @@ let W = 960, H = 600;
 let OX = 0, VX0 = 0, VW = 960, TB = 0, RB = 600, DK = 0, PY = 450, LO = 160, HI = 480, AH = 0, POR = false; // layout (portrait/landscape)
 let ZM = 1.65, PYS = 474, BEH = 76, BX0 = 0, BW = 600, zs = 1, tz = 1; // camera: ZM = world zoom, PYS = screen y of the player, BEH = visible road behind the player; zs/tz = raster/text scale while the zoomed world is being drawn
 const RUN = 210; // run length in seconds
+const RUSH = 30, RUSH_EVERY = 3, RUSH_ESC_BP = 5; // rush hour: the last RUSH seconds, an offender about every RUSH_EVERY seconds; escapes cost less BP (normally 8) as there are more of them
+const PHOTO_HW = 55, PHOTO_MISS = 25, PHOTO_GRACE = 0.3; // photo: half-width of the frame (world units), cost of an empty shot, leeway after a target leaves it
 const cv = document.getElementById('c');
 let ctx = cv.getContext('2d');
 const mainCtx = ctx;
@@ -225,7 +227,8 @@ const sfx = {
   alert() { tone(700, 0.07, 'square', 0.08); tone(900, 0.09, 'square', 0.08, 0, 0.09); },
   buzz() { tone(150, 0.3, 'sawtooth', 0.25, -40); },
   thud() { noise(0.15, 0.5, 'lowpass', 400); tone(70, 0.15, 'sine', 0.5); },
-  fruit() { noise(0.2, 0.4, 'bandpass', 1200); tone(500, 0.1, 'triangle', 0.15, 300); }
+  fruit() { noise(0.2, 0.4, 'bandpass', 1200); tone(500, 0.1, 'triangle', 0.15, 300); },
+  rush() { tone(660, 0.1, 'square', 0.12); tone(660, 0.1, 'square', 0.12, 0, 0.14); tone(990, 0.22, 'square', 0.12, 0, 0.28); }
 };
 function engineTick(on, v) {
   if (!AC) return;
@@ -246,6 +249,8 @@ let sel = 'bike';
 let S = null, P = null, jmap = new Map();
 let titleT = 0;
 const keys = {};
+function readBest() { try { const n = Number(localStorage.getItem('rr_best')); return isFinite(n) && n > 0 ? Math.floor(n) : 0; } catch (e) { return 0; } }
+let bestScore = readBest(); // best over all runs and both vehicles; 0 = none yet
 
 function newGame(veh) {
   const sp = SPEC[veh]; fxs = 0x2f6e2b1; hsT = 0; hsCool = 0;
@@ -256,7 +261,7 @@ function newGame(veh) {
     st: { offenders: 0, slap: 0, ram: 0, photo: 0, escaped: 0, hits: 0, bestCombo: 0, bonus: 0, hitBy: 0 },
     ents: [], parts: [], pops: [], toasts: [], stamps: [], banner: null, skids: [], slideT: 0,
     trT: 0, offT: 3, slapT: 0, photoT: 0, hornT: 0, slapAnim: null, vf: 0, flash: 0, shake: 0, inv: 0,
-    ping: 1.5, youT: 0, wrongT: 0, wrongWarned: false, pf: sp.h / 2, honkT: 0, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
+    ping: 1.5, youT: 0, rush: false, seenT: -9, newBest: false, wrongT: 0, wrongWarned: false, pf: sp.h / 2, honkT: 0, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
   };
   updJunctions(0);
   for (let i = 0; i < 120; i++) { // initial population
@@ -293,6 +298,8 @@ function spawnNormal(dir, wy) {
   return null;
 }
 function active(e) { return e.off && !e.off.punished && !e.off.escaped; }
+function offCap() { return S.rush ? 3 : 2; }
+function offOpen() { return S.ents.filter(e => active(e) || (e.kind === 'cutter' && e.pend) || (e.kind === 'jumper' && !e.jumpDone)).length; } // live offenders plus those already on their way
 function becomeOffender(e, label) {
   e.off = { t: 10, label, punished: false, escaped: false, how: null };
   S.st.offenders++; sfx.alert();
@@ -326,7 +333,7 @@ function spawnOffender(kind, dy) {
 }
 function spawnJumper(j) {
   const sw = Math.min(P.wy + rnd(500, 520) + AH, j.wy - 90);
-  if (sw < P.wy + 490 + AH) return;
+  if (sw < P.wy + 490 + AH || offOpen() >= offCap()) return;
   const l = Math.floor(Math.random() * 3), lx = laneX(l);
   // clear anything queued in that lane in the (off-screen) approach window
   S.ents = S.ents.filter(e => !(Math.abs(e.x - lx) < 34 && e.wy > P.wy + 480 + AH && e.wy > sw - 80 && e.wy < j.wy + 40 && !e.off));
@@ -424,8 +431,8 @@ function chooseCut(e) {
   if (opts.length) e.targetX = laneX(pick(opts));
 }
 function escapeOff(e) {
-  e.off.escaped = true; S.st.escaped++; addBP(8);
-  S.toasts.push({ t: 2.6, text: 'Escaped: ' + e.off.label.toLowerCase() + '  BP +8', col: ALERT }); if (S.toasts.length > 2) S.toasts.shift();
+  e.off.escaped = true; S.st.escaped++; const bp = S.rush ? RUSH_ESC_BP : 8; addBP(bp);
+  S.toasts.push({ t: 2.6, text: 'Escaped: ' + e.off.label.toLowerCase() + '  BP +' + bp, col: ALERT }); if (S.toasts.length > 2) S.toasts.shift();
   popQuote(e, pick(['Bach gaya!', 'Nikal gaya anna!']));
 }
 function updEnt(e, dt) {
@@ -627,7 +634,7 @@ function updFx(dt, br) {
 }
 function addBP(d) { S.bp = clamp(S.bp + d, 0, 100); if (S.bp >= 100 && mode === 'play') endGame('chai'); }
 function mult() { return S.comboT > 0 && S.comboN > 0 ? Math.min(4, 1 + 0.5 * (S.comboN - 1)) : 1; }
-function addScore(d) { S.score = Math.max(0, S.score + d); }
+function addScore(d) { if (mode !== 'over') S.score = Math.max(0, S.score + d); } // the score is final once the run has ended (the best is saved then)
 function punishScore(base, e, lift) {
   S.comboN = S.comboT > 0 ? S.comboN + 1 : 1; S.comboT = 10; S.st.bestCombo = Math.max(S.st.bestCombo, S.comboN);
   const m = mult(), pts = Math.round(base * m); addScore(pts);
@@ -662,7 +669,7 @@ function photoTarget() {
   for (const e of S.ents) { if (!active(e) || !photoOK(e)) continue; const d = e.wy - P.wy; if (d < bd) { bd = d; best = e; } }
   return best;
 }
-function photoOK(e) { const dy = e.wy - P.wy; return dy > 8 && dy <= 200 && Math.abs(e.x - P.x) < 150; }
+function photoOK(e) { const dy = e.wy - P.wy; return dy > 8 && dy <= 200 && Math.abs(e.x - P.x) < PHOTO_HW; }
 function doSlap() {
   if (S.slapT > 0) return;
   S.slapT = 0.4; sfx.horn && 0;
@@ -704,7 +711,11 @@ function doPhoto() {
   S.photoT = 0.7; S.vf = 0.35; S.flash = 0.35; sfx.shutter();
   let best = null, bd = 1e9;
   for (const e of S.ents) { if (!active(e) || !photoOK(e)) continue; const d = e.wy - P.wy; if (d < bd) { bd = d; best = e; } }
-  if (!best) { popSay('No violation in frame', { oy: 120, life: 1 }); return; }
+  if (!best) {
+    const free = S.t - S.seenT <= PHOTO_GRACE; // the offender has only just left the frame
+    if (!free) addScore(-PHOTO_MISS);
+    popSay(free ? 'No violation in frame' : 'No violation in frame -' + PHOTO_MISS, { oy: 120, life: 1, col: free ? undefined : ALERT }); return;
+  }
   best.off.punished = true; best.off.how = 'photo'; S.st.photo++; best.wob = 0.5;
   S.stamps.push({ e: best, t: 1.8 }); react(best, 'sheep', 2.2, 1); slipOut(best, P.x);
   popQuote(best, pick(['Hau, sorry anna', 'Arre yaar...', 'Kya re!']));
@@ -737,7 +748,7 @@ function collide(e, dx, dy, ox, oy) {
     e.sx = side * rnd(200, 250) * sp.ramPow; e.spin = pick([-1, 1]) * rnd(8, 11); e.v *= 0.55;
     popQuote(e, pick(['Aiyyo!', 'Hau, sorry anna', 'Nakko bhai!']));
     popHit(e, 'Bam!', { col: '#ff9a6b', rot: 0.12 });
-    punishScore(100, e); addBP(-8); S.hornPop = 0;
+    punishScore(250, e); addBP(-8); S.hornPop = 0;
     react(e, 'angry', 2.4, ds); hubPop(e, ds); hitStop(0.09);
     if (S.inv <= 0) toast('Rammed! -1 dent', ALERT);
     hurt();
@@ -763,6 +774,7 @@ function update(dt) {
   S.slapT -= dt; S.photoT -= dt; S.inv -= dt; S.hornT -= dt; S.vf -= dt; S.flash -= dt; S.shake = Math.max(0, S.shake - dt * 2.2);
   if (S.comboT > 0) { S.comboT -= dt; if (S.comboT <= 0) S.comboN = 0; }
   S.honkT -= dt; addBP(-0.3 * dt);
+  if (!S.rush && S.time <= RUSH) { S.rush = true; S.offT = Math.min(S.offT, 1); banner('Rush hour! Last 30 seconds'); sfx.rush(); }
 
   // ---- player control
   const thr = keys.ArrowUp || keys.KeyW, br = keys.ArrowDown || keys.KeyS || (touchOn && TS.brake);
@@ -842,13 +854,12 @@ function update(dt) {
   // offender spawning
   S.offT -= dt;
   if (S.offT <= 0) {
-    const open = S.ents.filter(e => active(e)).length;
-    if (open < 2) {
+    if (offOpen() < offCap()) {
       const r = Math.random(), kind = r < 0.3 ? 'wrong' : r < 0.65 ? 'cutter' : 'speeder';
       const ok = spawnOffender(kind);
       if (!ok) S.offT = 0.5;
     }
-    if (S.offT <= 0) S.offT = lerp(8, 5, clamp(S.t / RUN, 0, 1)) * rnd(0.75, 1.25);
+    if (S.offT <= 0) S.offT = S.rush ? RUSH_EVERY * rnd(0.85, 1.15) : lerp(8, 5, clamp(S.t / RUN, 0, 1)) * rnd(0.75, 1.25);
   }
   for (const e of S.ents) updEnt(e, dt);
 
@@ -864,6 +875,7 @@ function update(dt) {
     if (ox > 0 && oy > 0) { collide(e, dx, dy, ox, oy); if (mode !== 'play') return; }
   }
   for (const e of S.ents) e.pdy = e.state === 'skid' ? undefined : e.wy - P.wy;
+  if (photoTarget()) S.seenT = S.t;
   // cleanup
   S.ents = S.ents.filter(e => {
     const dy = e.wy - P.wy;
@@ -904,6 +916,8 @@ function verdict() {
 function endGame(reason) {
   if (mode !== 'play') return;
   S.reason = reason; mode = 'over'; engineTick(false, 0);
+  const sc = Math.floor(S.score); bestScore = Math.max(bestScore, readBest()); S.newBest = sc > bestScore;
+  if (S.newBest) { bestScore = sc; try { localStorage.setItem('rr_best', String(sc)); } catch (e) { } }
   if (reason === 'time') sfx.ding(); else sfx.buzz();
 }
 
@@ -1463,7 +1477,7 @@ function drawPlayer(cam, t) {
     ctx.strokeStyle = 'rgba(255,250,240,.85)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(P.x + a.side * (sp.w / 2 + 20), y - 4, 22, a.side > 0 ? -1.0 : Math.PI - 0.2, a.side > 0 ? 0.2 : Math.PI + 1.0, a.side < 0); ctx.stroke(); ctx.lineCap = 'butt';
   }
   if (S.vf > 0) { // viewfinder
-    const a = S.vf / 0.35, x0 = P.x - 75, x1 = P.x + 75, y0 = y - 215, y1 = y - 20, c = 18;
+    const a = S.vf / 0.35, x0 = P.x - PHOTO_HW, x1 = P.x + PHOTO_HW, y0 = y - 215, y1 = y - 20, c = 18;
     ctx.globalAlpha = a; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (let pass = 0; pass < 2; pass++) {
       ctx.strokeStyle = pass ? CREAM : 'rgba(29,26,53,.4)'; ctx.lineWidth = pass ? 3.5 : 6.5; ctx.beginPath();
@@ -1750,6 +1764,10 @@ function drawTitle(t) {
     ctx.drawImage(bm.c, x - bm.w / 2, y + bob - bm.h / 2, bm.w, bm.h);
   });
   drawCard(0, sel === 'bike'); drawCard(1, sel === 'car');
+  if (bestScore > 0) { // on the plain ground left of the road, just under the skyline
+    const tx = 'Best ' + fmtN(bestScore), bx = L.por ? 16 : 496, by = hz + 14;
+    hudBox('tbest', bx, by, 150, 40, tx, () => { card(0, 0, 150, 40, 20, CREAM, 8); T(tx, 75, 20, fitW(tx, 21, 130, '800'), INK, 'center', '800'); });
+  }
   drawInstallUI();
 }
 function drawOver() {
@@ -1757,10 +1775,14 @@ function drawOver() {
   const L = LAY, o = L.over, title = S.reason === 'time' ? "Time's up!" : S.reason === 'chai' ? 'BP maxed out!' : 'Vehicle wrecked!', pun = S.st.slap + S.st.ram + S.st.photo;
   const rows = [['Offenders punished', pun + '   (slap ' + S.st.slap + ', ram ' + S.st.ram + ', photo ' + S.st.photo + ')'], ['Offenders escaped', String(S.st.escaped)], ['Best combo', S.st.bestCombo > 1 ? 'x' + Math.min(4, 1 + 0.5 * (S.st.bestCombo - 1)).toFixed(1) + '  (' + S.st.bestCombo + ' in a row)' : 'none'], ['Innocents hit', String(S.st.hits)], ['Hit by offenders', String(S.st.hitBy)], ['Ram bonuses', '+' + S.st.bonus], ['Distance', Math.round(P.wy / 10) + ' m']];
   const vs = '\u201C' + verdict() + '\u201D', por = L.por;
-  hudBox('over', o.x, o.y, o.w, o.h, S.reason + S.score + '|' + S.st.bestCombo + '|' + Math.round(P.wy / 10) + '|' + por, () => {
+  hudBox('over', o.x, o.y, o.w, o.h, S.reason + S.score + '|' + S.st.bestCombo + '|' + Math.round(P.wy / 10) + '|' + por + '|' + S.newBest + bestScore, () => {
     card(0, 0, o.w, o.h, 36, CREAM, 24);
     T(title, o.w / 2, por ? 78 : 58, por ? 56 : 46, INK, 'center', '800');
     T('Final score', o.w / 2, por ? 140 : 108, por ? 21 : 17, SUBINK, 'center'); T(fmtN(S.score), o.w / 2, por ? 198 : 154, por ? 78 : 60, LIP, 'center', '800');
+    if (bestScore > 0) { // to the right of the "Final score" label, clear of the big number below it
+      const bs = S.newBest ? 'New record!' : 'Best ' + fmtN(bestScore), bfs = por ? 20 : 17, bw = por ? 150 : 132, bh = por ? 34 : 28, by = por ? 140 : 108;
+      card(o.w - 24 - bw, by - bh / 2, bw, bh, bh / 2, S.newBest ? MARI : '#fff1d0', 0); T(bs, o.w - 24 - bw / 2, by, fitW(bs, bfs, bw - 16, '800'), INK, 'center', '800');
+    }
     const y0 = por ? 262 : 196, gap = por ? 40 : 26, fs = por ? 21 : 17;
     rows.forEach((r, i) => { T(r[0], 36, y0 + i * gap, fs, SUBINK); T(r[1], o.w - 36, y0 + i * gap, fs, INK, 'right', '800'); });
     const vy = y0 + rows.length * gap + (por ? 14 : 4), vh = por ? 72 : 52; card(30, vy, o.w - 60, vh, 18, '#fff1d0', 0); T(vs, o.w / 2, vy + vh / 2, fitW(vs, por ? 24 : 21, o.w - 90), INK, 'center', '800');

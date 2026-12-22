@@ -14,7 +14,7 @@ There is no gore and nobody dies: offenders get slapped, bumped into slapstick m
 | Bike + car | Auto, scooter, unlockables |
 | 4 violator types | More violator types |
 | 3 punishments: slap, ram, challan photo | Honk-shame |
-| Score, BP meter, 3½-minute run | Progression, leaderboard, saves |
+| Score, BP meter, 3½-minute run, saved best score | Progression, leaderboard |
 | Keyboard controls, desktop browser | Touch/mobile controls |
 | Simple shapes + a few drawn sprites, synth sounds | Art pass, voice acting, music |
 
@@ -48,7 +48,7 @@ photo. **H** = horn (just for fun). **P** = pause. Ramming happens by driving in
 ## 6. Traffic AI
 - **Law-abiding traffic:** cars, autos, RTC buses and bikes that keep to their lanes, stop at red,
   and drive at steady speeds.
-- **Violators (spawned every ~8 s at the start of a run, easing to every ~5 s by the end; at most 2 active at once):**
+- **Violators (spawned every ~8 s at the start of a run, easing to every ~5 s by the end; at most 2 active at once; in the last 30 s, rush hour, every ~3 s and at most 3):**
   1. **Wrong-side rider:** a bike coming toward you in your lanes.
   2. **Lane cutter:** swerves across lanes without indicating, sometimes cutting right in front of you.
   3. **Signal jumper:** speeds through a red light at the junction.
@@ -60,8 +60,8 @@ photo. **H** = horn (just for fun). **P** = pause. Ramming happens by driving in
 | Action | How | Points | Effect on offender |
 |---|---|---|---|
 | **Slap** | Get alongside (adjacent, roughly level) and press Space | +150 | Cartoon "THWACK!" text, driver wobbles, the vehicle slows and pulls over |
-| **Ram** | Collide with the offender | +100, +100 bonus if they skid into a fruit cart / divider | The vehicle spins and skids; fruit flies everywhere |
-| **Challan photo** | Keep the offender within camera range (in front, within ~200 px) and press E | +75 | "CHALLAN ₹1000" stamp, flash; the offender keeps driving, embarrassed |
+| **Ram** | Collide with the offender | +250, +100 bonus if they skid into a fruit cart / divider | The vehicle spins and skids; fruit flies everywhere |
+| **Challan photo** | Keep the offender in the viewfinder (straight ahead, roughly your lane, within ~200 px) and press E | +75; −25 if no offender is in frame (not below 0, 0.3 s grace after one leaves) | "CHALLAN ₹1000" stamp, flash; the offender keeps driving, embarrassed |
 
 - An offender can be punished only once. Combos (different punishments in a row inside 10 s)
   multiply the score ×1.5, ×2, and so on.
@@ -76,8 +76,10 @@ photo. **H** = horn (just for fun). **P** = pause. Ramming happens by driving in
 
 ## 9. BP meter and run structure
 - A run lasts **3½ minutes** (3:30). You start with full health.
-- The **BP meter** rises when offenders escape unpunished (+8) and when you take hits, and drains slowly (0.3/s). Successful
+- The **BP meter** rises when offenders escape unpunished (+8, or +5 in rush hour) and when you take hits, and drains slowly (0.3/s). Successful
   punishments lower it.
+- The last 30 seconds are **rush hour**, announced by a banner and a sound. Vehicle speeds and normal traffic do not change.
+- The best score (over both vehicles) is saved in the browser (`rr_best`), shown on the title and on the end screen.
 - **The run ends** when time runs out, when health reaches 0, or when BP maxes out ("You need chai.").
 - End screen: score, offenders punished vs escaped, best combo, and a Hyderabadi verdict line
   (for example, "Full Josh!" or "Thoda shant ho ja, bhai").
