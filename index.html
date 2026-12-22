@@ -1111,11 +1111,11 @@ function drawDeck(cam) {
     const dT = sy(f + FL), dB = sy(f + FL - 95);
     ctx.globalAlpha = 0.3; ctx.drawImage(gradStrip('sd', '#1d1a35', 'rgba(29,26,53,0)').c, RX, dB, RR - RX, 70);
     ctx.save(); ctx.translate(0, dT); ctx.scale(1, -1); ctx.globalAlpha = 0.26; ctx.drawImage(gradStrip('sd', '#1d1a35', 'rgba(29,26,53,0)').c, RX, 0, RR - RX, 50); ctx.restore();
-    ctx.globalAlpha = 0.9; ctx.fillStyle = '#d6ccba'; ctx.fillRect(VX0 - 2, dT, VW + 4, dB - dT); ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.6; ctx.fillStyle = '#d6ccba'; ctx.fillRect(VX0 - 2, dT, VW + 4, dB - dT); ctx.globalAlpha = 1;
     ctx.fillStyle = '#b3a892'; ctx.fillRect(VX0 - 2, dT, VW + 4, 6); ctx.fillRect(VX0 - 2, dB - 6, VW + 4, 6);
     ctx.fillStyle = MARI; for (let x = Math.floor(VX0 / 40) * 40; x < VX0 + VW; x += 40) ctx.fillRect(x, dT + 6, 20, 3);
     ctx.fillStyle = 'rgba(43,37,64,.12)'; for (let x = Math.floor(VX0 / 120) * 120 + 60; x < VX0 + VW; x += 120) ctx.fillRect(x - 1, dT + 6, 2, dB - dT - 12);
-    wtext('Flyover \u2022 clearance 5.5 m', 480, (dT + dB) / 2, 12, '#5b5470', 'center', '700');
+    wtext('Flyover \u2022 clearance 5.5 m', 480, (dT + dB) / 2, 12, INK, 'center', '700');
   }
 }
 
@@ -1473,11 +1473,11 @@ function drawPlayer(cam, t) {
     ctx.globalAlpha = 1; ctx.lineCap = 'butt';
   }
   { // "You" arrow behind the vehicle (clear road, never on the sprite): big label while fresh, compact arrow afterwards
-    const big = Math.max(S.t < 7 ? Math.min(1, 7 - S.t) : 0, S.youT > 0 ? Math.min(1, S.youT * 2) : 0), ty = y + sp.h / 2 + 12 + 3 * Math.sin(t * 6);
-    const sc = 1 + 0.5 * big; ctx.save(); ctx.translate(P.x, ty); ctx.scale(sc, sc);
+    const big = Math.max(S.t < 7 ? Math.min(1, 7 - S.t) : 0, S.youT > 0 ? Math.min(1, S.youT * 2) : 0), ty = y + sp.h / 2 + (POR ? 12 + 3 * Math.sin(t * 6) : 8 + 2 * Math.sin(t * 6));
+    const sc = POR ? 1 + 0.5 * big : 1; /* landscape: little road behind the player, so the label sits beside the arrow */ ctx.save(); ctx.translate(P.x, ty); ctx.scale(sc, sc);
     ctx.lineJoin = 'round'; ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.fillStyle = CYAN;
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(13, 18); ctx.lineTo(5, 18); ctx.lineTo(5, 28); ctx.lineTo(-5, 28); ctx.lineTo(-5, 18); ctx.lineTo(-13, 18); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
-    if (big > 0) { const yb = pillB('You', 22 / tz * 1.05, 30 / tz * 1.05, CYAN, INK, 'yp'); ctx.globalAlpha = big; ctx.drawImage(yb.c, P.x - yb.hw, ty + 28 * sc + 14 - yb.hh, yb.hw * 2, yb.hh * 2); ctx.globalAlpha = 1; }
+    if (big > 0) { const yb = pillB('You', 22 / tz * 1.05, 30 / tz * 1.05, CYAN, INK, 'yp'); ctx.globalAlpha = big; ctx.drawImage(yb.c, POR ? P.x - yb.hw : P.x + 18, (POR ? ty + 28 * sc + 14 : ty + 15) - yb.hh, yb.hw * 2, yb.hh * 2); ctx.globalAlpha = 1; }
   }
 }
 function drawFx(cam) {
@@ -1567,7 +1567,7 @@ function drawHUDP(t) {
     ctx.fillStyle = BTNC; rr(pg.cx - bx - pg.s / 2, pg.cy - 10 - pg.s / 2, pg.s, pg.s, 18); ctx.fill();
   });
   let cy = topArrow ? 152 : 106; // transient messages stack under the bar, clear of the player and the controls
-  if (S.t < 6 && !S.banner && !S.toasts.length) { drawPillSb(pillSb('Drag to steer  \u2022  tap Slap or Photo  \u2022  hold Brake', 20, INK), W / 2, cy + 20, Math.min(1, (6 - S.t) / 2) * 0.95); cy += 46; }
+  if (S.t < 9 && !S.banner && !S.toasts.length) { drawPillSb(pillSb(S.t < 4 ? 'Punish drivers with a red ring' : 'Drag to steer  \u2022  tap Slap or Photo  \u2022  hold Brake', 20, INK), W / 2, cy + 20, Math.min(1, (9 - S.t) / 2) * 0.95); cy += 46; }
   if (P.x > MID) {
     const left = Math.max(0, 2 - S.wrongT), tx = left > 0 ? 'Wrong side! Penalty in ' + left.toFixed(1) + 's' : 'Wrong side! -50 a second';
     hudBox('ws', W / 2 - 200, cy, 400, 42, tx, () => { card(0, 0, 400, 42, 21, ALERT, 8); T(tx, 200, 21, 21, '#fff', 'center'); }); cy += 50;
@@ -1618,7 +1618,7 @@ function drawHUD(t) {
     bpBar(14, 30, PW - 28, 12, S.bp); if (S.bp > 80) T('Chai peelo!', PW / 2, 55, fz(13), hot ? ALERT : SUBINK, 'center', '800');
   });
   let cy = topArrow ? 56 : 12; // transient messages stack at the top centre, clear of the player and the side panels
-  if (S.t < 6 && !S.banner && !S.toasts.length) { drawPillSb(pillSb(touchOn ? 'Drag left to steer  \u2022  tap Slap or Photo  \u2022  hold Brake' : 'Arrows / WASD steer  \u2022  Space slap  \u2022  E photo  \u2022  H horn  \u2022  P pause', 16, INK), W / 2, cy + 16, Math.min(1, (6 - S.t) / 2) * 0.95); cy += 40; }
+  if (S.t < 9 && !S.banner && !S.toasts.length) { drawPillSb(pillSb(S.t < 4 ? 'Punish drivers with a red ring' : touchOn ? 'Drag left to steer  \u2022  tap Slap or Photo  \u2022  hold Brake' : 'Arrows / WASD steer  \u2022  Space slap  \u2022  E photo  \u2022  H horn  \u2022  P pause', 16, INK), W / 2, cy + 16, Math.min(1, (9 - S.t) / 2) * 0.95); cy += 40; }
   if (P.x > MID) {
     const left = Math.max(0, 2 - S.wrongT), tx = left > 0 ? 'Wrong side! Penalty in ' + left.toFixed(1) + 's' : 'Wrong side! -50 a second';
     hudBox('ws', W / 2 - 170, cy, 340, 38, tx, () => { card(0, 0, 340, 38, 19, ALERT, 8); T(tx, 170, 19, 19, '#fff', 'center'); }); cy += 44;
@@ -1635,8 +1635,9 @@ function sizeBtns() {
   if (POR) {
     const f = clamp((H - 860) / 438, 0, 1), mx = (a, b) => a + (b - a) * f; // short phones get a tighter title layout
     const sw = W - 74, sh = Math.round(mx(84, 98)), sy = H - Math.round(mx(30, 38)) - sh, ch = Math.round(mx(176, 204)), cw = (sw - 14) / 2, cy = sy - 14 - ch, oh = 760, oy = Math.max(30, Math.round((H - oh) / 2));
-    const ss = W / 390 * mx(0.8, 1), lg = { fs: mx(88, 102), y: mx(100, 112), tfs: mx(36, 42), ty: mx(70, 82) };
-    const hz = clamp(Math.round(Math.max(H * 0.47, lg.y + lg.ty + lg.tfs * 0.7 + 18 + 224 * ss)), 300, cy - 150);
+    let ss = W / 390 * mx(0.8, 1); const lg = { fs: mx(88, 102), y: mx(100, 112), tfs: mx(36, 42), ty: mx(70, 82) };
+    const hz = clamp(Math.round(Math.max(H * 0.47, lg.y + lg.ty + lg.tfs * 0.7 + 62 + 224 * ss)), 300, cy - 150);
+    ss = Math.min(ss, (hz - lg.y - lg.ty - lg.tfs * 0.7 - 58) / 224); // keep the gateway clear of the goal line
     L = { por: true, hz, ss, lg, cards: [{ x: 37, y: cy, w: cw, h: ch }, { x: 37 + cw + 14, y: cy, w: cw, h: ch }], start: { x: 37, y: sy, w: sw, h: sh },
       inst: { x: W - 14 - 210, y: 10, w: 210, h: 46 }, ios: { x: (W - 420) / 2, y: 10, w: 420, h: 40 }, over: { x: 30, y: oy, w: 540, h: oh },
       again: { x: 56, y: oy + oh - 124, w: 228, h: 84 }, change: { x: 316, y: oy + oh - 124, w: 228, h: 84 } };
@@ -1702,6 +1703,7 @@ function titleBg() {
     titleScene(0, W, L.hz, L.ss, W / 2);
     T('Road Rage', W / 2, L.lg.y, L.lg.fs, '#a8203f', 'center', '800', '#fff3d6');
     ctx.font = '700 ' + L.lg.tfs + 'px ' + TELUGU; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#5a2348'; ctx.fillText('\u0C39\u0C48\u0C26\u0C30\u0C3E\u0C2C\u0C3E\u0C26\u0C4D', W / 2, L.lg.y + L.lg.ty);
+    T('Punish the rule-breakers. Spare the innocent.', W / 2, L.lg.y + L.lg.ty + L.lg.tfs * 0.7 + 28, 25, '#3a2340', 'center');
     drawBtn(L.start, 'Start driving', Math.round(L.start.h * 0.47), CORAL, LIP, '#2b1020');
     if (L.cards[0].y - L.hz >= 290) { const tx = touchOn ? 'Drag to steer  \u2022  tap Slap or Photo  \u2022  keep left' : 'Arrows steer  \u2022  Space slap  \u2022  E photo  \u2022  keep left', cy = L.cards[0].y - 32; ctx.font = '700 22px ' + FONT; const w = ctx.measureText(tx).width + 40; card(W / 2 - w / 2, cy - 20, w, 40, 20, 'rgba(255,250,240,.92)', 0); T(tx, W / 2, cy, 22, INK, 'center'); }
   } else {
@@ -1798,8 +1800,9 @@ function render(t) {
   drawSkids(cam);
   drawPlayerGround(cam, S.t);
   for (const e of S.ents) drawEntGround(e, cam, S.t);
-  for (const e of S.ents) drawEnt(e, cam, S.t);
+  for (const e of S.ents) if (!e.off) drawEnt(e, cam, S.t);
   drawDeck(cam);
+  for (const e of S.ents) if (e.off) drawEnt(e, cam, S.t); // offenders stay visible under flyovers
   drawPlayer(cam, t);
   for (const e of S.ents) drawEntOverlay(e, cam, S.t);
   drawFx(cam);
