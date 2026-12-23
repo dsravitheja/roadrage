@@ -4,7 +4,7 @@ A comedic top-down browser driving game set on Hitech City / Gachibowli roads. R
 spot rule-breakers (wrong-side riders, lane cutters, signal jumpers, rash speeders) and punish them:
 slap, ram or challan photo. No gore, only gussa.
 
-**Play:** https://dsravitheja.github.io/roadrage/
+**Play:** https://roadrage.dasikalabs.com/
 
 ## Controls
 | Keyboard | Touch | Action |

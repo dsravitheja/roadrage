@@ -947,7 +947,7 @@ function endGame(reason) {
 }
 
 /* ------------------------------------------------------------------ shareable scorecard (drawn and shared on the device; nothing is uploaded) */
-const GAME_URL = 'https://dsravitheja.github.io/roadrage/';
+const GAME_URL = 'https://roadrage.dasikalabs.com/';
 let shareFile = null, cardRun = 0, sharing = false, shareArm = false, shareMsg = '', shareMsgT = 0, overAt = 0;
 function freeCard() { shareFile = null; cardRun++; shareMsg = ''; shareMsgT = 0; shareArm = false; }
 function wrap2(s, size, maxW) { // one line if it fits, else the most even two-line split
@@ -978,7 +978,7 @@ function paintCard() { // 540 x 675 logical units, drawn at 2x
   if (extra.length) T(extra.join('   \u2022   '), cw / 2, 589, 20, LIP, 'center', '800');
   if (S.newBest) { card(342, 270, 182, 42, 21, MARI, 8); T('New record!', 433, 291, 26, INK, 'center', '800'); }
   ctx.fillStyle = INK; ctx.fillRect(0, 612, cw, ch - 612);
-  T('Can you beat me?', cw / 2, 631, 29, '#ffd35c', 'center', '800'); T('dsravitheja.github.io/roadrage', cw / 2, 658, 24, '#fff', 'center');
+  T('Can you beat me?', cw / 2, 631, 29, '#ffd35c', 'center', '800'); T('roadrage.dasikalabs.com', cw / 2, 658, 24, '#fff', 'center');
 }
 function makeCard() { // synchronous, so it also works from inside a tap if the timer has not run yet
   try {
