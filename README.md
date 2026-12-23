@@ -6,6 +6,8 @@ slap, ram or challan photo. No gore, only gussa.
 
 **Play:** https://roadrage.dasikalabs.com/
 
+`og-image.jpg` (1200x630) is the picture shown when the link is shared; the tags pointing to it are in the `<head>` of `index.html`.
+
 ## Controls
 | Keyboard | Touch | Action |
 |---|---|---|
