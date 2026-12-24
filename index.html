@@ -269,6 +269,10 @@ let titleT = 0;
 const keys = {};
 function readBest() { try { const n = Number(localStorage.getItem('rr_best')); return isFinite(n) && n > 0 ? Math.floor(n) : 0; } catch (e) { return 0; } }
 let bestScore = readBest(); // best over all runs and both vehicles; 0 = none yet
+let tutSeen = false; // tutorial skipped or finished (also kept in memory, in case storage throws)
+function seenTut() { if (tutSeen) return true; try { return !!localStorage.getItem('rr_tut'); } catch (e) { return false; } }
+function markTut() { tutSeen = true; try { localStorage.setItem('rr_tut', '1'); } catch (e) { } }
+function startRide(veh) { if (!seenTut() && bestScore === 0) startTut(veh); else newGame(veh); } // first-timers learn the controls first
 
 /* Player speed: Normal is the original game. The faster levels multiply the player's cruise, top speed and acceleration (never past PMAX), and rash speeders scale with them. */
 const SPD = [['Normal', 1], ['Fast', 1.2], ['Full josh', 1.4]], PMAX = 280;
@@ -283,7 +287,7 @@ let spd = readSpeed(), spdMsgT = 0;
 function setSpeed(i) { spd = i; try { localStorage.setItem('rr_speed', String(i)); } catch (e) { } }
 function cycleSpeed() { setSpeed((spd + 1) % SPD.length); if (mode === 'title') spdMsgT = 1.6; else toast('Speed: ' + SPD[spd][0]); }
 
-function newGame(veh) {
+function newGame(veh, tut) {
   freeCard();
   const sp = SPEC[veh]; fxs = 0x2f6e2b1; hsT = 0; hsCool = 0;
   jmap = new Map();
@@ -293,10 +297,10 @@ function newGame(veh) {
     st: { offenders: 0, slap: 0, ram: 0, photo: 0, escaped: 0, hits: 0, bestCombo: 0, bonus: 0, hitBy: 0 },
     ents: [], parts: [], pops: [], toasts: [], stamps: [], banner: null, skids: [], slideT: 0,
     trT: 0, offT: 3, slapT: 0, photoT: 0, hornT: 0, slapAnim: null, vf: 0, flash: 0, shake: 0, inv: 0,
-    ping: 1.5, youT: 0, spdLo: spd, rush: false, seenT: -9, newBest: false, wrongT: 0, wrongWarned: false, pf: sp.h / 2, honkT: 0, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0
+    ping: 1.5, youT: 0, spdLo: spd, rush: false, seenT: -9, newBest: false, wrongT: 0, wrongWarned: false, pf: sp.h / 2, honkT: 0, nextId: 1, reason: '', juncs: [], distStart: 0, hornPop: 0, tut: tut ? tutState() : null
   };
   updJunctions(0);
-  for (let i = 0; i < 120; i++) { // initial population
+  for (let i = 0; i < (tut ? 0 : 120); i++) { // initial population (the tutorial has an empty road)
     const dir = Math.random() < 0.5 ? 1 : -1;
     if (S.ents.filter(e => e.dir === dir).length < (dir > 0 ? 5 : 6)) spawnNormal(dir, rnd(-BEH - 30, 500 + AH));
   }
@@ -386,8 +390,8 @@ function updJunctions(dt) {
   const lo = P.wy - 700, hi = P.wy + 1800;
   for (let k = Math.floor((lo - JO) / SEC); k <= Math.ceil((hi - JO) / SEC); k++) {
     const w = jY(k); if (w < 0 || w < lo || w > hi || jmap.has(k)) continue;
-    const s = k === 0 ? ['green', 6] : pick([['green', rnd(3, 8)], ['red', rnd(2, 6)], ['green', rnd(2, 6)]]);
-    jmap.set(k, { k, wy: w, state: s[0], t: s[1], approached: false, jPend: false, pPen: false });
+    const s = S.tut ? ['green', 1e9] : k === 0 ? ['green', 6] : pick([['green', rnd(3, 8)], ['red', rnd(2, 6)], ['green', rnd(2, 6)]]);
+    jmap.set(k, { k, wy: w, state: s[0], t: s[1], approached: !!S.tut, jPend: false, pPen: false }); // tutorial: always green, no jumpers
   }
   for (const [k, j] of jmap) {
     if (j.wy < P.wy - 900) { jmap.delete(k); continue; }
@@ -476,7 +480,7 @@ function escapeOff(e) {
 function updEnt(e, dt) {
   e.age += dt; e.st += dt; e.hitT -= dt; if (e.wob > 0) e.wob -= dt;
   if (e.flow) e.flow += clamp(FLOW[spd] - e.flow, -FLOW_EASE * dt, FLOW_EASE * dt);
-  if (active(e)) { e.off.t -= dt; if (e.off.t <= 0) escapeOff(e); }
+  if (active(e) && !S.tut) { e.off.t -= dt; if (e.off.t <= 0) escapeOff(e); } // no time limit in the tutorial
   switch (e.state) {
     case 'normal': driveNormal(e, dt); break;
     case 'pull':
@@ -515,6 +519,7 @@ function updEnt(e, dt) {
 }
 function driveNormal(e, dt) {
   const act = active(e);
+  if (e.kind === 'tut' && act) return tutDrive(e, dt);
   if (e.kind === 'cutter') {
     if (e.pend) {
       if (e.wy - P.wy < 410 + AH || e.age > 3.5) { e.pend = false; becomeOffender(e, 'Lane cut'); e.cutT = 0.2; }
@@ -672,11 +677,11 @@ function updFx(dt, br) {
   if ((br && P.v > 70) || S.slideT > 0) { if (trail(P, P.x, P.wy - sp.h * 0.3, sp.w, S.veh === 'bike') && fxr() < 0.5) puff(P.x + frnd(-4, 4), P.wy - sp.h * 0.35, frnd(2.5, 4)); } else P.skx = undefined;
   while (S.skids.length && S.t - S.skids[0][4] > 9) S.skids.shift();
 }
-function addBP(d) { S.bp = clamp(S.bp + d, 0, 100); if (S.bp >= 100 && mode === 'play') endGame('chai'); }
+function addBP(d) { if (S.tut) return; S.bp = clamp(S.bp + d, 0, 100); if (S.bp >= 100 && mode === 'play') endGame('chai'); }
 function mult() { return S.comboT > 0 && S.comboN > 0 ? Math.min(4, 1 + 0.5 * (S.comboN - 1)) : 1; }
-function addScore(d) { if (mode !== 'over') S.score = Math.max(0, S.score + d); } // the score is final once the run has ended (the best is saved then)
+function addScore(d) { if (mode !== 'over' && !(S.tut && d < 0)) S.score = Math.max(0, S.score + d); } // the score is final once the run has ended (the best is saved then)
 function punishScore(base, e, lift) {
-  S.comboN = S.comboT > 0 ? S.comboN + 1 : 1; S.comboT = 10; S.st.bestCombo = Math.max(S.st.bestCombo, S.comboN);
+  if (!S.tut) { S.comboN = S.comboT > 0 ? S.comboN + 1 : 1; S.comboT = 10; S.st.bestCombo = Math.max(S.st.bestCombo, S.comboN); }
   const m = mult(), pts = Math.round(base * m); addScore(pts);
   popScore(e, '+' + pts + (m > 1 ? '  x' + m.toFixed(1) : ''), { lift });
   sfx.ding();
@@ -688,7 +693,7 @@ function addBonus(base, e, label) {
 function toast(text, col) { S.toasts.push({ t: 2.4, text, col: col || INK }); if (S.toasts.length > 2) S.toasts.shift(); }
 function banner(text, col) { S.banner = { text, col: col || ALERT, t: 2.4 }; }
 function hurt() { // player damage
-  if (S.inv > 0) return;
+  if (S.inv > 0 || S.tut) return;
   S.hp--; S.inv = 0.9; S.youT = 1.6; S.shake = Math.max(S.shake, 0.5);
   if (S.hp <= 0) endGame('wreck');
 }
@@ -699,19 +704,22 @@ function slapOK(e) {
   const gap = Math.abs(dx) - (e.w + sp.w) / 2, lim = 50 + Math.max(0, e.h - 50) * 0.3;
   return gap < (touchOn ? 75 : 60) && Math.abs(dy) < lim; // touch: +25% lateral reach
 }
+const allow = k => !S.tut || S.tut.step === k; // the tutorial unlocks Slap and Photo one at a time
 function slapTarget() { // nearest highlighted (active offender) slap target
+  if (!allow('slap')) return null;
   let best = null, bs = 1e9;
   for (const e of S.ents) { if (!active(e) || !slapOK(e)) continue; const sc = Math.abs(e.x - P.x) + Math.abs(e.wy - P.wy); if (sc < bs) { bs = sc; best = e; } }
   return best;
 }
 function photoTarget() {
+  if (!allow('photo')) return null;
   let best = null, bd = 1e9;
   for (const e of S.ents) { if (!active(e) || !photoOK(e)) continue; const d = e.wy - P.wy; if (d < bd) { bd = d; best = e; } }
   return best;
 }
 function photoOK(e) { const dy = e.wy - P.wy; return dy > 8 && dy <= 200 && Math.abs(e.x - P.x) < PHOTO_HW; }
 function doSlap() {
-  if (S.slapT > 0) return;
+  if (S.slapT > 0 || !allow('slap')) return;
   S.slapT = 0.4; sfx.horn && 0;
   let best = null, bs = 1e9;
   for (const e of S.ents) {
@@ -747,12 +755,12 @@ function doSlap() {
   }
 }
 function doPhoto() {
-  if (S.photoT > 0) return;
+  if (S.photoT > 0 || !allow('photo')) return;
   S.photoT = 0.7; S.vf = 0.35; S.flash = 0.35; sfx.shutter();
   let best = null, bd = 1e9;
   for (const e of S.ents) { if (!active(e) || !photoOK(e)) continue; const d = e.wy - P.wy; if (d < bd) { bd = d; best = e; } }
   if (!best) {
-    const free = S.t - S.seenT <= PHOTO_GRACE; // the offender has only just left the frame
+    const free = S.tut || S.t - S.seenT <= PHOTO_GRACE; // the offender has only just left the frame (the tutorial never charges)
     if (!free) addScore(-PHOTO_MISS);
     popSay(free ? 'No violation in frame' : 'No violation in frame -' + PHOTO_MISS, { oy: 120, life: 1, col: free ? undefined : ALERT }); return;
   }
@@ -766,6 +774,7 @@ function playerCaused(e, dx, dy, vertical) {
   return Math.sign(dx) * P.vx > 40;
 }
 function collide(e, dx, dy, ox, oy) {
+  if (S.tut) return tutCollide(e, dx, dy, ox, oy);
   const sp = S.spec;
   const mine = active(e) && playerCaused(e, dx, dy, oy < ox); // judge fault before speeds are reset
   if (oy < ox) { const s = dy >= 0 ? 1 : -1; P.wy -= s * oy; } else { P.x -= Math.sign(dx || 1) * ox; P.vx = 0; P.si = 0; }
@@ -806,10 +815,70 @@ function collide(e, dx, dy, ox, oy) {
   }
 }
 
+/* ------------------------------------------------------------------ tutorial (runs on the real engine: mode 'play' with S.tut set) */
+const TUT_STEPS = ['drive', 'steer', 'brake', 'slap', 'photo', 'done']; // 'drive' is keyboard only: touch auto-cruises
+function tutState() { return { step: touchOn ? 'steer' : 'drive', t: 0, ok: 0, l: 0, r: 0, v0: null, hold: 0, e: null, wait: 0.3, noteT: 0 }; }
+function startTut(veh) { newGame(veh, true); }
+function finishTut() { markTut(); newGame(S.veh); } // skipped or finished: straight into a normal game
+function tutNext() {
+  const u = S.tut; u.step = TUT_STEPS[TUT_STEPS.indexOf(u.step) + 1];
+  u.t = u.ok = u.l = u.r = u.hold = u.noteT = 0; u.v0 = null; u.e = null; u.wait = u.step === 'photo' ? 1 : 0.2;
+}
+function tutSpawn() { // the practice offender, on whichever side of the left half is further from the player
+  S.ents = []; S.stamps = [];
+  const e = mkVeh('bike', P.x > 375 ? 295 : 455, P.wy + 260, 1);
+  e.kind = 'tut'; e.shirt = '#f0a63a'; e.v = e.cruise = P.v;
+  becomeOffender(e, 'Rule-breaker'); S.ents.push(e); S.tut.e = e;
+}
+function tutDrive(e, dt) { // speed is set straight from the gap, so it can never get away (and drops back to a stopped player)
+  const sp = S.spec, dy = e.wy - P.wy, clear = (e.h + sp.h) / 2 + 10;
+  let want = S.tut.step === 'photo' ? 115 : 15;
+  if (dy > clear - 14 && want < clear && Math.abs(e.x - P.x) < (e.w + sp.w) / 2 + 4) want = clear; // lined up behind it: hold just ahead instead of backing into the player
+  e.v = clamp(P.v + (want - dy) * 1.5, -80, 340); e.wy += e.v * dt;
+}
+function tutCollide(e, dx, dy, ox, oy) { // no damage and no penalties: running into the back gets explained, touching side by side just pushes apart
+  const sp = S.spec, ram = active(e) && oy < ox && playerCaused(e, dx, dy, true); // side contact never counts: newcomers lean on the rider while lining up the slap
+  if (oy < ox) P.wy -= (dy >= 0 ? 1 : -1) * oy; else { P.x -= Math.sign(dx || 1) * ox; P.vx = 0; P.si = 0; }
+  P.x = clamp(P.x, RX + sp.w / 2 + 2, RR - sp.w / 2 - 2);
+  if (!ram) return;
+  const side = Math.sign(e.x - P.x) || 1;
+  e.off.punished = true; e.off.how = 'ram'; e.state = 'skid'; e.st = 0; e.ramBy = false; e.sx = side * 200; e.spin = side * 9; e.cruise = 0;
+  P.v *= 0.6; S.shake = Math.max(S.shake, 0.5); sfx.crash(); sparks((e.x + P.x) / 2, (e.wy + P.wy) / 2, 14, '#ffcc80'); hubPop(e, side);
+  popHit(e, 'Bam!', { col: '#ff9a6b', rot: 0.12 });
+  const u = S.tut; u.e = null; u.noteT = 2.6; u.wait = 1.8;
+}
+function tutUpdate(dt, br, thr, steer, moved) {
+  const u = S.tut; u.t += dt; u.noteT -= dt;
+  if (u.step === 'done') return;
+  if (u.ok > 0) { u.ok -= dt; if (u.ok <= 0) tutNext(); return; }
+  if (u.step === 'drive' && touchOn) return tutNext();
+  let done = false;
+  if (u.step === 'drive') done = thr && P.v >= 100;
+  else if (u.step === 'steer') { // travel counts only while actually steering that way
+    if (steer < 0 && moved < 0) u.l -= moved; else if (steer > 0 && moved > 0) u.r += moved;
+    done = u.l >= 30 && u.r >= 30;
+  } else if (u.step === 'brake') {
+    if (!br) { u.v0 = null; u.hold = 0; }
+    else {
+      if (u.v0 === null) u.v0 = P.v;
+      if (P.v < 30) u.hold += dt;
+      done = u.v0 - P.v >= 40 || u.hold >= 0.5;
+    }
+  } else { // slap / photo
+    const e = u.e;
+    if (!e) { u.wait -= dt; if (u.wait <= 0) tutSpawn(); }
+    else if (e.off.punished && e.off.how === u.step) {
+      done = true; u.noteT = 0;
+      if (u.step === 'photo') { e.cruise = P.v + 70; e.acc = 120; } // drives off sheepishly (a slapped one pulls over by itself)
+    }
+  }
+  if (done) { u.ok = 0.9; if (u.step !== 'slap' && u.step !== 'photo') sfx.ding(); } // punishing already dings
+}
+
 /* ------------------------------------------------------------------ main update */
 function update(dt) {
   const sp = S.spec;
-  S.t += dt; S.time -= dt; S.ping -= dt; S.youT -= dt;
+  S.t += dt; if (!S.tut) S.time -= dt; S.ping -= dt; S.youT -= dt;
   if (S.time <= 0) { S.time = 0; endGame('time'); return; }
   S.slapT -= dt; S.photoT -= dt; S.inv -= dt; S.hornT -= dt; S.vf -= dt; S.flash -= dt; S.shake = Math.max(0, S.shake - dt * 2.2);
   if (S.comboT > 0) { S.comboT -= dt; if (S.comboT <= 0) S.comboN = 0; }
@@ -825,7 +894,7 @@ function update(dt) {
   else if (touchOn) { // touch: auto-cruise that follows slower same-lane traffic (adaptive), so a hands-off player does not rear-end cars
     let cr = Math.min(PMAX, sp.maxV * 0.78 * k);
     for (const e of S.ents) {
-      if (e.dir < 0 || e.wy <= P.wy || Math.abs(e.x - P.x) > (e.w + sp.w) / 2 + 6) continue;
+      if (e.kind === 'tut' || e.dir < 0 || e.wy <= P.wy || Math.abs(e.x - P.x) > (e.w + sp.w) / 2 + 6) continue;
       const gap = e.wy - P.wy - (e.h + sp.h) / 2; if (gap > 300) continue;
       const al = gap < 6 ? e.v * 0.5 : e.v + Math.sqrt(2 * DEC * (gap - 6)); if (al < cr) cr = al;
     }
@@ -841,6 +910,7 @@ function update(dt) {
     const tg = slapTarget();
     if (tg) { const dx = tg.x - P.x, sg = Math.sign(dx), gap = Math.abs(dx) - (tg.w + sp.w) / 2; if (steer * sg > 0.1 && gap > 4) pull = sg * sp.steer * 0.22 * Math.min(1, Math.abs(steer) * 1.5) * ss; }
   }
+  const x0 = P.x;
   { // steering: the input ramps up (sp.up s to full) and down (sp.dn s), then the lateral velocity follows it (rate agil).
     // Integrated in fixed sub-steps (<= 1/240 s) so a given input over a given time moves the same distance at 30 / 60 / 120 fps.
     const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n, ex = Math.exp(-agil * h), M = sp.steer * ss;
@@ -857,7 +927,7 @@ function update(dt) {
   P.ang = lerp(P.ang, clamp(P.vx * 0.0011, -0.3, 0.3), 1 - Math.exp(-dt * 8));
 
   // wrong side
-  if (P.x > MID) {
+  if (P.x > MID && !S.tut) {
     S.wrongT += dt;
     if (S.wrongT > 2) {
       addScore(-50 * dt);
@@ -876,7 +946,7 @@ function update(dt) {
   }
   for (let k = Math.floor((P.wy - 100) / SEC); k <= Math.floor((P.wy + 100) / SEC) + 1; k++) {
     const b = bY(k);
-    if (S.pf < b && front >= b) {
+    if (!S.tut && S.pf < b && front >= b) {
       if (P.v > 75) { P.v *= 0.55; S.shake = Math.max(S.shake, 0.4); sfx.thud(); popSay('Speed breaker!', { oy: 70, life: 1 }); }
     }
   }
@@ -886,7 +956,7 @@ function update(dt) {
   updJunctions(dt);
   // traffic spawning
   S.trT -= dt;
-  if (S.trT <= 0) {
+  if (S.trT <= 0 && !S.tut) {
     S.trT = rnd(0.35, 0.7);
     let ns = 0, no = 0;
     for (const e of S.ents) if (!e.kind && e.wy > P.wy - 200 && e.wy < P.wy + 560 + AH) { if (e.dir > 0) ns++; else no++; }
@@ -895,7 +965,7 @@ function update(dt) {
   }
   // offender spawning
   S.offT -= dt;
-  if (S.offT <= 0) {
+  if (S.offT <= 0 && !S.tut) {
     if (offOpen() < offCap()) {
       const r = Math.random(), kind = r < 0.3 ? 'wrong' : r < 0.65 ? 'cutter' : 'speeder';
       const ok = spawnOffender(kind);
@@ -907,7 +977,7 @@ function update(dt) {
 
   // player collisions
   for (const e of S.ents) {
-    if (e.state === 'skid') { e.pdy = undefined; continue; }
+    if (e.state === 'skid' || (S.tut && !active(e))) { e.pdy = undefined; continue; } // tutorial: a punished rider is out of the way
     const dx = e.x - P.x; let dy = e.wy - P.wy;
     const lim = (e.h + sp.h) / 2 - 4;
     if (e.pdy !== undefined && Math.abs(dy) >= lim && Math.abs(e.pdy) >= lim && (dy > 0) !== (e.pdy > 0)) { // swept test: the pair passed through each other between two frames (huge dt / closing speed)
@@ -944,6 +1014,7 @@ function update(dt) {
   if (S.hp <= Math.ceil(S.spec.hp / 3) && Math.random() < dt * 14) addPart({ type: 'smoke', x: P.x + rnd(-4, 4), wy: P.wy + 8, vx: rnd(-10, 10), vy: -30 - P.v * 0.3, life: 0.8, t: 0, r: 4, col: '#555' });
   updFx(dt, br);
   engineTick(true, P.v);
+  if (S.tut) tutUpdate(dt, br, thr, steer, P.x - x0);
 }
 
 function verdict() {
@@ -956,7 +1027,7 @@ function verdict() {
   return 'Arre, aaram se bhai. Chai peeke wapas aa!';
 }
 function endGame(reason) {
-  if (mode !== 'play') return;
+  if (mode !== 'play' || S.tut) return; // the tutorial cannot be lost
   S.reason = reason; mode = 'over'; engineTick(false, 0);
   const sc = Math.floor(S.score); bestScore = Math.max(bestScore, readBest()); S.newBest = sc > bestScore;
   if (S.newBest) { bestScore = sc; try { localStorage.setItem('rr_best', String(sc)); } catch (e) { } }
@@ -1540,10 +1611,10 @@ function drawEntOverlay(e, cam, t) {
     ctx.strokeStyle = 'rgba(29,26,53,.3)'; ctx.lineWidth = 8; ctx.beginPath(); ctx.arc(e.x, y, r, 0, 7); ctx.stroke();
     ctx.strokeStyle = f > 0.4 ? '#ff4b3e' : '#e0102a'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(e.x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); ctx.stroke(); ctx.lineCap = 'butt';
     const fs = Math.max(13, minFont()) * k, ph = Math.max(24, minFont() + 10) * k, ly = y - r - 6 * k - ph / 2;
-    const lb = pillB(e.off.label + ' ' + Math.ceil(e.off.t) + 's', fs, ph, ALERT, '#fff', 'ol');
+    const lb = pillB(S.tut ? e.off.label : e.off.label + ' ' + Math.ceil(e.off.t) + 's', fs, ph, ALERT, '#fff', 'ol');
     ctx.drawImage(lb.c, e.x - lb.hw, ly - lb.hh, lb.hw * 2, lb.hh * 2);
     let hint = null, hbg = '#17803f';
-    if (slapOK(e)) hint = touchOn ? 'Slap!' : 'Space to slap'; else if (photoOK(e)) { hint = touchOn ? 'Photo' : 'E for photo'; hbg = '#1769c9'; }
+    if (allow('slap') && slapOK(e)) hint = touchOn ? 'Slap!' : 'Space to slap'; else if (allow('photo') && photoOK(e)) { hint = touchOn ? 'Photo' : 'E for photo'; hbg = '#1769c9'; }
     if (hint) { const hb = pillB(hint, fs, ph, hbg, '#fff', 'oh'); ctx.drawImage(hb.c, e.x - hb.hw, ly - ph - 4 * k - hb.hh, hb.hw * 2, hb.hh * 2); }
   }
 }
@@ -1688,9 +1759,9 @@ function drawHUDP(t) {
     T('BP', rx - 150, 59, 17, hot ? ALERT : SUBINK); bpBar(rx - 118, 52, 118, 14, S.bp);
     ctx.fillStyle = BTNC; rr(pg.cx - bx - pg.s / 2, pg.cy - 10 - pg.s / 2, pg.s, pg.s, 18); ctx.fill();
   });
-  let cy = topArrow ? 152 : 106; // transient messages stack under the bar, clear of the player and the controls
-  if (S.t < 9 && !S.banner && !S.toasts.length) { drawPillSb(pillSb(S.t < 4 ? 'Punish drivers with a red ring' : 'Drag to steer  \u2022  tap Slap or Photo  \u2022  hold Brake', 20, INK), W / 2, cy + 20, Math.min(1, (9 - S.t) / 2) * 0.95); cy += 46; }
-  if (P.x > MID) {
+  let cy = S.tut ? BTN.tcard.y + BTN.tcard.h + 8 : topArrow ? 152 : 106; // transient messages stack under the bar, clear of the player and the controls
+  if (!S.tut && S.t < 9 && !S.banner && !S.toasts.length) { drawPillSb(pillSb(S.t < 4 ? 'Punish drivers with a red ring' : 'Drag to steer  \u2022  tap Slap or Photo  \u2022  hold Brake', 20, INK), W / 2, cy + 20, Math.min(1, (9 - S.t) / 2) * 0.95); cy += 46; }
+  if (P.x > MID && !S.tut) {
     const left = Math.max(0, 2 - S.wrongT), tx = left > 0 ? 'Wrong side! Penalty in ' + left.toFixed(1) + 's' : 'Wrong side! -50 a second';
     hudBox('ws', W / 2 - 200, cy, 400, 42, tx, () => { card(0, 0, 400, 42, 21, ALERT, 8); T(tx, 200, 21, 21, '#fff', 'center'); }); cy += 50;
   }
@@ -1739,9 +1810,9 @@ function drawHUD(t) {
     card(0, 0, PW, 66, 18, CREAM, 12); T('BP', 14, 18, fz(13), hot ? ALERT : SUBINK); T(Math.round(S.bp) + '%', PW - 14, 18, fz(13), INK, 'right', '800');
     bpBar(14, 30, PW - 28, 12, S.bp); if (S.bp > 80) T('Chai peelo!', PW / 2, 55, fz(13), hot ? ALERT : SUBINK, 'center', '800');
   });
-  let cy = topArrow ? 56 : 12; // transient messages stack at the top centre, clear of the player and the side panels
-  if (S.t < 9 && !S.banner && !S.toasts.length) { drawPillSb(pillSb(S.t < 4 ? 'Punish drivers with a red ring' : touchOn ? 'Drag left to steer  \u2022  tap Slap or Photo  \u2022  hold Brake' : 'Arrows / WASD steer  \u2022  Space slap  \u2022  E photo  \u2022  H horn  \u2022  P pause', 16, INK), W / 2, cy + 16, Math.min(1, (9 - S.t) / 2) * 0.95); cy += 40; }
-  if (P.x > MID) {
+  let cy = S.tut ? BTN.tcard.y + BTN.tcard.h + 8 : topArrow ? 56 : 12; // transient messages stack at the top centre, clear of the player and the side panels
+  if (!S.tut && S.t < 9 && !S.banner && !S.toasts.length) { drawPillSb(pillSb(S.t < 4 ? 'Punish drivers with a red ring' : touchOn ? 'Drag left to steer  \u2022  tap Slap or Photo  \u2022  hold Brake' : 'Arrows / WASD steer  \u2022  Space slap  \u2022  E photo  \u2022  H horn  \u2022  P pause', 16, INK), W / 2, cy + 16, Math.min(1, (9 - S.t) / 2) * 0.95); cy += 40; }
+  if (P.x > MID && !S.tut) {
     const left = Math.max(0, 2 - S.wrongT), tx = left > 0 ? 'Wrong side! Penalty in ' + left.toFixed(1) + 's' : 'Wrong side! -50 a second';
     hudBox('ws', W / 2 - 170, cy, 340, 38, tx, () => { card(0, 0, 340, 38, 19, ALERT, 8); T(tx, 170, 19, 19, '#fff', 'center'); }); cy += 44;
   }
@@ -1750,7 +1821,7 @@ function drawHUD(t) {
 }
 
 /* ------------------------------------------------------------------ screens */
-const BTN = { share: { x: 0, y: 0, w: 1, h: 1 }, speed: { x: 0, y: 0, w: 1, h: 1 }, card0: { x: 0, y: 0, w: 1, h: 1 }, card1: { x: 0, y: 0, w: 1, h: 1 }, start: { x: 0, y: 0, w: 1, h: 1 }, again: { x: 0, y: 0, w: 1, h: 1 }, change: { x: 0, y: 0, w: 1, h: 1 }, install: { x: 0, y: 0, w: 1, h: 1 }, ihx: { x: 0, y: 0, w: 1, h: 1 } };
+const BTN = { share: { x: 0, y: 0, w: 1, h: 1 }, speed: { x: 0, y: 0, w: 1, h: 1 }, card0: { x: 0, y: 0, w: 1, h: 1 }, card1: { x: 0, y: 0, w: 1, h: 1 }, start: { x: 0, y: 0, w: 1, h: 1 }, again: { x: 0, y: 0, w: 1, h: 1 }, change: { x: 0, y: 0, w: 1, h: 1 }, install: { x: 0, y: 0, w: 1, h: 1 }, ihx: { x: 0, y: 0, w: 1, h: 1 }, how: { x: 0, y: 0, w: 1, h: 1 }, tcard: { x: 0, y: 0, w: 1, h: 1 }, tskip: { x: 0, y: 0, w: 1, h: 1 }, tdone: { x: 0, y: 0, w: 1, h: 1 }, tgo: { x: 0, y: 0, w: 1, h: 1 } };
 let LAY = null; // title / game over layout for the current orientation, in canvas layout units
 function sizeBtns() {
   let L;
@@ -1762,13 +1833,21 @@ function sizeBtns() {
     ss = Math.min(ss, (hz - lg.y - lg.ty - lg.tfs * 0.7 - 58) / 224); // keep the gateway clear of the goal line
     L = { por: true, hz, ss, lg, cards: [{ x: 37, y: cy, w: cw, h: ch }, { x: 37 + cw + 14, y: cy, w: cw, h: ch }], start: { x: 37, y: sy, w: sw, h: sh }, speed: { x: 37, y: vy, w: sw, h: vh },
       inst: { x: W - 14 - 210, y: 10, w: 210, h: 46 }, ios: { x: (W - 420) / 2, y: 10, w: 420, h: 40 }, over: { x: 30, y: oy, w: 540, h: oh },
+      how: { x: W - 12 - 150, y: hz + 14, w: 150, h: 52 },
       again: { x: 56, y: oy + oh - 206, w: 488, h: 84 }, share: { x: 56, y: oy + oh - 102, w: 234, h: 78 }, change: { x: 310, y: oy + oh - 102, w: 234, h: 78 } };
   } else {
     L = { por: false, hz: 392, cards: [{ x: 36, y: 214, w: 204, h: 158 }, { x: 252, y: 214, w: 204, h: 158 }], start: { x: 36, y: 384, w: 420, h: 64 }, speed: { x: 516, y: 76, w: 408, h: 76 },
       inst: { x: 744, y: 14, w: 200, h: 46 }, ios: { x: 520, y: 14, w: 420, h: 36 }, over: { x: 200, y: 36, w: 560, h: 528 },
+      how: { x: 776, y: 404, w: 168, h: 44 },
       again: { x: 225, y: 478, w: 220, h: 74 }, share: { x: 465, y: 478, w: 126, h: 74 }, change: { x: 611, y: 478, w: 124, h: 74 } };
   }
   LAY = L; Object.assign(BTN.card0, L.cards[0]); Object.assign(BTN.card1, L.cards[1]); Object.assign(BTN.start, L.start); Object.assign(BTN.again, L.again); Object.assign(BTN.change, L.change); Object.assign(BTN.share, L.share); Object.assign(BTN.speed, L.speed);
+  // tutorial: instruction card (top of the road), its Skip pill, and the closing card with its button
+  const tc = POR ? { x: 14, y: 106, w: W - 28, h: 170 } : { x: W / 2 - 280, y: 8, w: 560, h: 128 };
+  const td = POR ? { x: 30, y: Math.round((TB + RB) / 2 - 200), w: W - 60, h: 400 } : { x: W / 2 - 240, y: 128, w: 480, h: 344 };
+  Object.assign(BTN.how, L.how); Object.assign(BTN.tcard, tc); Object.assign(BTN.tdone, td);
+  Object.assign(BTN.tskip, POR ? { x: tc.x + tc.w - 140, y: tc.y + tc.h - 56, w: 126, h: 46 } : { x: tc.x + tc.w - 134, y: tc.y + tc.h - 52, w: 120, h: 42 });
+  Object.assign(BTN.tgo, POR ? { x: W / 2 - 180, y: td.y + td.h - 100, w: 360, h: 76 } : { x: W / 2 - 160, y: td.y + td.h - 88, w: 320, h: 62 });
   Object.assign(BTN.install, L.inst); Object.assign(BTN.ihx, { x: L.ios.x + L.ios.w - 52, y: L.ios.y - 4, w: 52, h: L.ios.h + 8 });
 }
 function drawInstallUI() {
@@ -1891,6 +1970,7 @@ function drawTitle(t) {
   });
   drawCard(0, sel === 'bike'); drawCard(1, sel === 'car');
   drawSpeed('tspd', L.speed);
+  { const b = L.how; hudBox('thow', b.x, b.y, b.w, b.h, 'how' + b.w, () => { card(0, 0, b.w, b.h, b.h / 2, CREAM, 8); T('How to play', b.w / 2, b.h / 2, fitW('How to play', L.por ? 23 : 21, b.w - 20, '800'), INK, 'center', '800'); }); }
   if (spdMsgT > 0) drawPillSb(pillSb('Speed: ' + SPD[spd][0], 24, INK), L.por ? W / 2 : L.speed.x + L.speed.w / 2, L.por ? L.cards[0].y - 32 : L.speed.y + L.speed.h + 26, Math.min(1, spdMsgT * 2));
   if (bestScore > 0) { // on the plain ground left of the road, just under the skyline
     const tx = 'Best ' + fmtN(bestScore), bx = L.por ? 16 : 496, by = hz + 14;
@@ -1932,6 +2012,82 @@ function drawPaused() {
   }, 30);
   drawSpeed('pspd', pauseSpeed());
 }
+/* ---- tutorial cards (cached: rebaked only when the step, a pressed key or the input type changes) */
+function tutCopy() { // [headline, line] (portrait splits the line at '|')
+  const u = S.tut, k = !touchOn;
+  if (u.noteT > 0) return ['That was a ram', 'It pays 250 but costs a dent.|Now try a ' + u.step + '.'];
+  if (u.ok > 0) return ['Nice!', { drive: 'You are moving.', steer: 'That is steering.', brake: 'Good stop.', slap: 'That slap pays 150.', photo: 'That photo pays 75.' }[u.step]];
+  if (u.step === 'drive') return ['Speed up', 'Hold Up or W to get moving.'];
+  if (u.step === 'steer') return ['Steer', k ? 'Move left and right.' : POR ? 'Drag the steer pad left and right.' : 'Drag on the left side, left and right.'];
+  if (u.step === 'brake') return ['Brake', k ? 'Hold Down or S to slow down.' : 'Hold the Brake button.'];
+  if (u.step === 'slap') return ['Slap a rule-breaker', 'Red ring = rule-breaker.|' + (k ? 'Get alongside and press Space.' : 'Get alongside, then tap Slap.')];
+  return ['Take a challan photo', 'Get right behind them,|' + (k ? 'then press E.' : 'then tap Photo.')];
+}
+function tickMark(x, y, s, col) { ctx.strokeStyle = col; ctx.lineWidth = s * 0.28; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(x - s * 0.5, y); ctx.lineTo(x - s * 0.12, y + s * 0.38); ctx.lineTo(x + s * 0.55, y - s * 0.38); ctx.stroke(); ctx.lineCap = 'butt'; }
+function keyCap(c, x, y, h) { // c = [label or arrow direction, width, pressed, done]; arrows are paths (not in the font)
+  const [lb, w, down, done] = c, dy = down ? 3 : 0, col = done ? '#fff' : INK;
+  ctx.fillStyle = done ? '#0f5c2e' : '#bfae8c'; rr(x, y + 4, w, h, 9); ctx.fill();
+  ctx.fillStyle = done ? '#17803f' : down ? '#d5c5a4' : BTNC; rr(x, y + dy, w, h, 9); ctx.fill();
+  const cx = x + w / 2, cy = y + dy + h / 2;
+  if (typeof lb === 'string') return T(lb, cx, cy, 18, col, 'center', '800');
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(lb * Math.PI / 2); ctx.strokeStyle = col; ctx.lineWidth = 3.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; // 0 = up, 1 = right, 2 = down, 3 = left
+  ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(0, -8); ctx.moveTo(-7, -1); ctx.lineTo(0, -8); ctx.lineTo(7, -1); ctx.stroke(); ctx.restore();
+}
+function tutCaps() { // groups of keys (keyboard) or the two sides done so far (touch steering)
+  const u = S.tut, ok = u.ok > 0, l = ok || u.l >= 30, r = ok || u.r >= 30;
+  if (u.step === 'steer' && touchOn) return [[['Left', 66, false, l], ['Right', 66, false, r]]];
+  if (touchOn) return [];
+  const K = (lb, code, done, w) => [lb, w || 40, !!keys[code], !!done];
+  if (u.step === 'drive') return [[K(0, 'ArrowUp')], [K('W', 'KeyW')]];
+  if (u.step === 'steer') return [[K(3, 'ArrowLeft', l), K(1, 'ArrowRight', r)], [K('A', 'KeyA', l), K('D', 'KeyD', r)]];
+  if (u.step === 'brake') return [[K(2, 'ArrowDown')], [K('S', 'KeyS')]];
+  if (u.step === 'slap') return [[K('Space', 'Space', false, 130)]];
+  return [[K('E', 'KeyE', false, 48)]];
+}
+function drawTut() {
+  const u = S.tut;
+  if (u.step === 'done') return drawTutDone();
+  const b = BTN.tcard, k = BTN.tskip, por = POR, cp = tutCopy(), caps = tutCaps(), steps = TUT_STEPS.slice(touchOn ? 1 : 0, -1), at = steps.indexOf(u.step), nice = u.ok > 0;
+  hudBox('tut', b.x, b.y, b.w, b.h, [cp, JSON.stringify(caps), at, nice, touchOn, por, b.w].join('|'), () => {
+    card(0, 0, b.w, b.h, 24, CREAM, 14);
+    const cx = b.w / 2, hs = por ? 32 : 28, hf = fitW(cp[0], hs, b.w - 60, '800'), col = nice ? '#17803f' : u.noteT > 0 ? ALERT : INK;
+    T(cp[0], cx, por ? 34 : 27, hf, col, 'center', '800');
+    if (nice) { ctx.font = '800 ' + hf + 'px ' + FONT; tickMark(cx - ctx.measureText(cp[0]).width / 2 - 24, por ? 34 : 27, 22, col); }
+    const lines = por ? cp[1].split('|') : [cp[1].replace('|', ' ')], fs = por ? 22 : 19;
+    lines.forEach((l, i) => T(l, cx, (por ? (lines.length > 1 ? 68 : 80) : 56) + i * 27, fitW(l, fs, b.w - 32), INK, 'center'));
+    // bottom row: progress dots, keys, Skip
+    const ky = k.y - b.y, mid = ky + k.h / 2;
+    steps.forEach((s, i) => { ctx.fillStyle = i < at || (i === at && nice) ? '#17803f' : i === at ? CORAL : '#d8ccb4'; ctx.beginPath(); ctx.arc(24 + i * 17, mid, i === at ? 7 : 5.5, 0, 7); ctx.fill(); });
+    const wide = caps.reduce((a, g) => a + g.reduce((q, c) => q + c[1] + 6, -6), 0) + (caps.length - 1) * 34;
+    let x = clamp(cx - wide / 2, 24 + steps.length * 17 + 4, k.x - b.x - 12 - wide);
+    caps.forEach((g, i) => {
+      if (i) { T('or', x + 14, mid, 18, SUBINK, 'center'); x += 34; }
+      g.forEach((c, j) => { keyCap(c, x, mid - 19, 36); x += c[1] + (j < g.length - 1 ? 6 : 0); });
+    });
+    const kx = k.x - b.x, sk = touchOn ? 'Skip' : 'Skip (Enter)';
+    ctx.fillStyle = BTNC; rr(kx, ky, k.w, k.h, k.h / 2); ctx.fill(); T(sk, kx + k.w / 2, mid, fitW(sk, por ? 22 : 18, k.w - 16, '800'), INK, 'center', '800');
+  }, 20);
+}
+function drawTutDone() {
+  const b = BTN.tdone, g = BTN.tgo, por = POR;
+  ctx.fillStyle = 'rgba(43,37,64,.45)'; ctx.fillRect(0, 0, W, H);
+  hudBox('tdone', b.x, b.y, b.w, b.h, touchOn + '|' + por, () => {
+    card(0, 0, b.w, b.h, 32, CREAM, 24);
+    T('You are ready!', b.w / 2, por ? 54 : 46, por ? 46 : 40, INK, 'center', '800');
+    ['Ramming offenders pays 250, costs a dent.', 'Don\u2019t hit innocent drivers (-200).', 'Keep left. Stop at red lights.', 'Escapes raise your BP. Full BP ends the run.'].forEach((r, i) => {
+      const y = (por ? 120 : 102) + i * (por ? 44 : 37);
+      ctx.fillStyle = CORAL; ctx.beginPath(); ctx.arc(por ? 34 : 38, y, 5, 0, 7); ctx.fill();
+      T(r, por ? 52 : 58, y, fitW(r, por ? 25 : 22, b.w - (por ? 68 : 78)), INK);
+    });
+    drawBtn({ x: g.x - b.x, y: g.y - b.y, w: g.w, h: g.h }, touchOn ? 'Start driving' : 'Start driving (Enter)', por ? 32 : 27, CORAL, LIP, '#2b1020');
+  }, 30);
+}
+function tutTap(x, y) { // Skip / Start driving, with at least a 44 CSS px tall target; true when the tap was used up
+  const u = S.tut, done = u.step === 'done', b = done ? BTN.tgo : BTN.tskip, k = cv.getBoundingClientRect().width / W;
+  if (!inRect(b, x, y, Math.max(10, (44 / k - b.h) / 2))) return false;
+  if ((done ? u.t : S.t) >= 0.6) finishTut(); // mashing must not dismiss the closing card
+  return true;
+}
 let bdKey = '';
 function backdrop() { // carries the title sky past the canvas edges on wide screens; plain sand elsewhere
   const key = mode === 'title' ? cv.style.cssText + LAY.hz + '|' + H : ''; if (key === bdKey) return; bdKey = key;
@@ -1964,6 +2120,7 @@ function render(t) {
   if (S.flash > 0) { ctx.fillStyle = 'rgba(255,250,240,' + clamp(S.flash / 0.35, 0, 1) * (RM() ? 0.3 : 0.85) + ')'; ctx.fillRect(0, 0, W, H); }
   drawArrows(cam, S.t);
   drawHUD(S.t);
+  if (S.tut) drawTut();
   if (mode === 'paused') drawPaused();
   if (mode === 'over') drawOver();
 }
@@ -1974,11 +2131,14 @@ function onKey(c) {
   if (mode === 'title') {
     if (c === 'ArrowLeft' || c === 'KeyA' || c === 'Digit1') sel = 'bike';
     else if (c === 'ArrowRight' || c === 'KeyD' || c === 'Digit2') sel = 'car';
-    else if (c === 'Enter' || c === 'Space') newGame(sel);
+    else if (c === 'Enter' || c === 'Space') startRide(sel);
+    else if (c === 'KeyT') startTut(sel);
     else if (c === 'KeyV') cycleSpeed();
     else if (c === 'KeyM') muted = !muted;
   } else if (mode === 'play') {
-    if (c === 'Space') doSlap(); else if (c === 'KeyE') doPhoto();
+    const u = S.tut, enter = c === 'Enter' || c === 'NumpadEnter';
+    if (u && (enter || (c === 'Space' && u.step === 'done'))) { if (u.step === 'done' ? u.t >= (enter ? 0.6 : 1.2) : S.t >= 0.6) finishTut(); } // a double press on the title must not skip it
+    else if (c === 'Space') doSlap(); else if (c === 'KeyE') doPhoto();
     else if (c === 'KeyH') doHorn();
     else if (c === 'KeyV') cycleSpeed();
     else if (c === 'KeyP' || c === 'Escape') mode = 'paused';
@@ -2012,11 +2172,13 @@ function menuClick(x, y, fromTouch) {
     if (showInstall() && hit(BTN.install, x, y)) { if (fromTouch) installArm = true; else doInstall(); }
     else if (showIosHint() && hit(BTN.ihx, x, y)) dismissIosHint();
     else if (speedTap(BTN.speed, x, y)) return;
-    else if (hit(BTN.card0, x, y)) sel = 'bike'; else if (hit(BTN.card1, x, y)) sel = 'car'; else if (hit(BTN.start, x, y)) newGame(sel);
+    else if (hit(BTN.how, x, y)) startTut(sel);
+    else if (hit(BTN.card0, x, y)) sel = 'bike'; else if (hit(BTN.card1, x, y)) sel = 'car'; else if (hit(BTN.start, x, y)) startRide(sel);
   } else if (mode === 'over') {
     if (hit(BTN.share, x, y)) { if (fromTouch) shareArm = true; else doShare(); }
     else if (hit(BTN.again, x, y)) newGame(S.veh); else if (hit(BTN.change, x, y)) { mode = 'title'; sel = S.veh; }
   } else if (mode === 'paused') { if (!speedTap(pauseSpeed(), x, y)) mode = 'play'; }
+  else if (mode === 'play' && S.tut) tutTap(x, y);
 }
 
 /* ------------------------------------------------------------------ touch controls (Pointer Events, multi-touch) */
@@ -2082,6 +2244,7 @@ addEventListener('pointerdown', ev => {
   if (portrait()) return;
   const x = ev.clientX, y = ev.clientY;
   if (mode === 'play') {
+    if (S.tut) { const r = cv.getBoundingClientRect(); if (tutTap((x - r.left) * W / r.width, (y - r.top) * H / r.height)) return; } // before the drag zone: Skip can sit over it
     if (!UI) layoutUI();
     if (inRect(UI.pause, x, y, UI.pause.pad)) doPause();
     else if (inCircle(UI.act, x, y, 10)) { if (TS.aid == null) { TS.aid = ev.pointerId; TS.pressA = 0.15; fireAction(); } }
@@ -2147,8 +2310,9 @@ function drawUI(t) {
   const play = mode === 'play' && UI && !portrait();
   let tg = null, ph = null;
   if (play) { tg = slapTarget(); ph = tg ? null : photoTarget(); TS.act = tg ? 'slap' : ph ? 'photo' : null; }
+  const tu = play && S.tut && S.tut.ok <= 0 ? S.tut.step : null; // the control the tutorial is teaching
   // only repaint the overlay when something visible changed (it is a full-window canvas)
-  const sig = [portrait() ? Math.floor(t * 30) : 0, play ? 1 : 0, TS.act, TS.sid != null ? (TS.sx | 0) + ',' + (TS.sy | 0) + ',' + (TS.sx0 | 0) : '-', TS.brake ? 1 : 0, TS.aid != null ? 1 : 0, TS.hid != null ? 1 : 0, play && S.t < 10 ? Math.floor(S.t * 5) : -1, uiCv.width, uiCv.height, UI ? UI.act.x | 0 : 0].join('|');
+  const sig = [portrait() ? Math.floor(t * 30) : 0, play ? 1 : 0, TS.act, TS.sid != null ? (TS.sx | 0) + ',' + (TS.sy | 0) + ',' + (TS.sx0 | 0) : '-', TS.brake ? 1 : 0, TS.aid != null ? 1 : 0, TS.hid != null ? 1 : 0, play && S.t < 10 ? Math.floor(S.t * 5) : -1, uiCv.width, uiCv.height, UI ? UI.act.x | 0 : 0, play && S.tut ? S.tut.step + (tu && !RM() ? Math.floor(t * 30) : '') : ''].join('|');
   if (sig === uiSig) return; uiSig = sig;
   uc.setTransform(dpr, 0, 0, dpr, 0, 0); uc.clearRect(0, 0, innerWidth, innerHeight);
   if (portrait()) { drawRotate(t); return; }
@@ -2165,7 +2329,7 @@ function drawUI(t) {
     uc.globalAlpha = 0.5; uc.fillStyle = CREAM; uc.beginPath(); uc.arc(TS.sx0, TS.sy0, 34, 0, 7); uc.fill();
     uc.globalAlpha = 0.85; uc.strokeStyle = INK; uc.lineWidth = 3; uc.beginPath(); uc.arc(TS.sx0, TS.sy0, 34, 0, 7); uc.stroke();
     uc.fillStyle = '#ff2e93'; uc.beginPath(); uc.arc(TS.sx, TS.sy0, 15, 0, 7); uc.fill(); uc.globalAlpha = 1;
-  } else if (!g.pad && S && S.t < 10) {
+  } else if (!g.pad && !S.tut && S.t < 10) {
     const a = 0.9 * Math.min(1, (10 - S.t) / 2), w = 150, cr = cv.getBoundingClientRect(), edge = cr.left + 134 * cr.width / W, zx = Math.max(SA.l + 8 + w / 2, Math.min(SA.l + (innerWidth - SA.l - SA.r) * 0.2, edge - 8 - w / 2)), zy = innerHeight * 0.72;
     uc.globalAlpha = a; uc.fillStyle = CREAM; urr(zx - w / 2, zy - 19, w, 38, 19); uc.fill(); utext('Drag to steer', zx, zy, 17, INK, 700); uc.globalAlpha = 1;
   }
@@ -2174,9 +2338,25 @@ function drawUI(t) {
   const a = g.act, on = TS.aid != null;
   if (TS.act === 'slap') ubtn(a, CORAL, LIP, 'Slap', Math.round(a.r * 0.5), on, al);
   else if (TS.act === 'photo') ubtn(a, '#2fa39a', '#1f7a73', 'Photo', Math.round(a.r * 0.42), on, al);
-  else ubtn(a, '#f6d3c8', '#dfb5a8', 'Slap', Math.round(a.r * 0.5), false, 0.85 * al);
+  else ubtn(a, '#f6d3c8', '#dfb5a8', tu === 'photo' ? 'Photo' : 'Slap', Math.round(a.r * 0.5), false, 0.85 * al);
   const p = g.pause; uc.globalAlpha = POR ? 1 : 0.92; uc.fillStyle = BTNC; const ps = p.w * 0.84, px = p.x + (p.w - ps) / 2, py = p.y + (p.h - ps) / 2; urr(px, py, ps, ps, 16); uc.fill();
   uc.fillStyle = INK; urr(px + ps * 0.3, py + ps * 0.26, ps * 0.14, ps * 0.48, ps * 0.07); uc.fill(); urr(px + ps * 0.56, py + ps * 0.26, ps * 0.14, ps * 0.48, ps * 0.07); uc.fill(); uc.globalAlpha = 1;
+  if (tu) tutGlow(tu, t);
+}
+function tutGlow(step, t) { // tutorial: a pulsing ring round the control to use (static with reduced motion)
+  const g = UI, p = RM() ? 0.5 : (Math.sin(t * 6) + 1) / 2, d = 4 + 6 * p;
+  const ring = path => { uc.strokeStyle = 'rgba(255,90,60,.35)'; uc.lineWidth = 12; path(); uc.stroke(); uc.strokeStyle = CORAL; uc.lineWidth = 4; path(); uc.stroke(); };
+  const box = (b, r) => ring(() => urr(b.x - d, b.y - d, b.w + 2 * d, b.h + 2 * d, r + d));
+  if (step === 'steer' && g.pad) box(g.pad, 20);
+  else if (step === 'steer' && TS.sid == null) { // landscape: a ghost thumb sliding left and right in the drag zone
+    const cr = cv.getBoundingClientRect(), edge = cr.left + (W / 2 - 210 * ZM) * cr.width / W, x = Math.max(SA.l + 78, Math.min(SA.l + (innerWidth - SA.l - SA.r) * 0.2, edge - 50)), y = innerHeight * 0.66, dx = RM() ? 0 : Math.sin(t * 2.6) * 46;
+    uc.fillStyle = 'rgba(255,250,240,.9)'; urr(x - 74, y - 26, 148, 52, 26); uc.fill();
+    uc.strokeStyle = INK; uc.lineWidth = 4; uc.lineCap = 'round'; uc.lineJoin = 'round'; uc.beginPath();
+    for (const s of [-1, 1]) { uc.moveTo(x + s * 54, y - 9); uc.lineTo(x + s * 64, y); uc.lineTo(x + s * 54, y + 9); }
+    uc.stroke(); uc.lineCap = 'butt';
+    uc.fillStyle = '#ff2e93'; uc.beginPath(); uc.arc(x + dx, y, 16, 0, 7); uc.fill(); uc.strokeStyle = CREAM; uc.lineWidth = 3; uc.stroke();
+  } else if (step === 'brake') box(g.brake, 20);
+  else if ((step === 'slap' || step === 'photo') && TS.act === step) ring(() => { uc.beginPath(); uc.arc(g.act.x, g.act.y + 3, g.act.r + d + 2, 0, 7); });
 }
 
 /* ------------------------------------------------------------------ loop */
@@ -2234,7 +2414,7 @@ requestAnimationFrame(frame);
 
 // Debug / test hooks
 window.__game = {
-  get mode() { return mode; }, get spd() { return spd; }, get btn() { return BTN; }, pauseSpeed, get sel() { return sel; }, get shareFile() { return shareFile; }, get S() { return S; }, get P() { return P; },
+  get mode() { return mode; }, get spd() { return spd; }, get btn() { return BTN; }, pauseSpeed, get sel() { return sel; }, get tut() { return S && S.tut; }, tutorial(v) { startTut(v || sel); }, get shareFile() { return shareFile; }, get S() { return S; }, get P() { return P; },
   start(v) { newGame(v || sel); }, setTime(s) { if (S) S.time = s; }, end(r) { endGame(r || 'time'); },
   get touch() { return touchOn; }, get dprCap() { return dprCap; }, set dprCap(v) { AD.off = true; dprCap = v; fit(); }, AD, adapt: adaptRes, get hs() { return hsT; }, set hs(v) { hsT = v; }, get hsCool() { return hsCool; }, get partCap() { return partCap(); }, get layout() { return { W, H, POR, TB, RB, PY, AH, OX, ZM, PYS, BEH, roadFrac: 420 * ZM / W }; }, get ui() { return UI; }, get ts() { return TS; }, get dpr() { return dpr; }, get ctxScale() { return [gsx, gsy]; }, get action() { return TS.act; },
   spawn(kind, dy) { return spawnOffender(kind, dy); }, veh(type, x, wy, dir, v) { const e = mkVeh(type, x, wy, dir); if (v != null) e.v = e.cruise = v; S.ents.push(e); return e; }, keys, jmap: () => jmap, step(dt) { if (mode === 'play') update(dt); }

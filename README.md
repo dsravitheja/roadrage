@@ -8,6 +8,9 @@ slap, ram or challan photo. No gore, only gussa.
 
 `og-image.jpg` (1200x630) is the picture shown when the link is shared; the tags pointing to it are in the `<head>` of `index.html`.
 
+## How to play
+First-time players get a short hands-on tutorial when they press Start: drive, steer, brake, slap and take a challan photo on an empty road, with nothing to lose. **Skip** (or Enter) leaves it at any point. Replay it any time with **How to play** on the title screen, or the T key.
+
 ## Controls
 | Keyboard | Touch | Action |
 |---|---|---|
@@ -18,6 +21,8 @@ slap, ram or challan photo. No gore, only gussa.
 | H | HORN button | Horn |
 | P | PAUSE button | Pause |
 | M | | Mute |
+| T (title) | How to play button | Start the tutorial |
+| Enter (in the tutorial) | Skip button | Skip the tutorial |
 | V | Speed control on the title and pause screens | Player speed: Normal, Fast, Full josh |
 | S (game over) | Share button | Share your scorecard |
 
